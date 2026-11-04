@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/main"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/colorBackground"
+    tools:context=".MainActivity">
+
+    <!-- En-tête du Tableau de bord -->
+    <TextView
+        android:id="@+id/tvDashboardTitle"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:text="@string/title_dashboard"
+        android:textSize="20sp"
+        android:textStyle="bold"
+        android:textColor="@color/colorPrimary"
+        android:padding="16dp"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toStartOf="@id/btnOpenChat"/>
+
+    <!-- Bouton Chat dans l'en-tête -->
+    <Button
+        android:id="@+id/btnOpenChat"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="💬 Chat"
+        android:textSize="12sp"
+        android:layout_marginEnd="16dp"
+        app:layout_constraintTop_toTopOf="@id/tvDashboardTitle"
+        app:layout_constraintBottom_toBottomOf="@id/tvDashboardTitle"
+        app:layout_constraintEnd_toEndOf="parent"/>
+
+    <!-- Graphique en courbes (LineChart) -->
+    <com.github.mikephil.charting.charts.LineChart
+        android:id="@+id/lineChartMissions"
+        android:layout_width="0dp"
+        android:layout_height="180dp"
+        android:layout_marginHorizontal="16dp"
+        app:layout_constraintTop_toBottomOf="@id/tvDashboardTitle"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"/>
+
+    <!-- Section : Disponibilités des bénévoles -->
+    <TextView
+        android:id="@+id/tvAvailabilitiesList"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:text="Chargement des disponibilités..."
+        android:textSize="13sp"
+        android:textColor="@android:color/darker_gray"
+        android:padding="10dp"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="8dp"
+        app:layout_constraintTop_toBottomOf="@id/lineChartMissions"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"/>
+
+    <!-- RecyclerView pour les missions -->
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rvMissions"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:padding="8dp"
+        android:clipToPadding="false"
+        app:layout_constraintTop_toBottomOf="@id/tvAvailabilitiesList"
+        app:layout_constraintBottom_toTopOf="@id/btnCreateMission"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        tools:listitem="@android:layout/simple_list_item_2"/>
+
+    <!-- Bouton fixe en bas de l'écran -->
+    <Button
+        android:id="@+id/btnCreateMission"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:text="Créer une mission"
+        android:backgroundTint="@color/colorPrimary"
+        android:textColor="@color/colorSurface"
+        android:layout_margin="16dp"
+        android:padding="12dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"/>
+
+</androidx.constraintlayout.widget.ConstraintLayout>

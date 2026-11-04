@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "413099570245",
+    "project_id": "gk-planning",
+    "storage_bucket": "gk-planning.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:413099570245:android:a7f1330a0abd2538aadf2c",
+        "android_client_info": {
+          "package_name": "fr.esaip.gkplanning"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDP1CpphO_Zap0Fw2sTA3RDzg8D6tgzV-c"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.GKPlanning">
+
+        <!-- Écran de connexion (Point de départ) -->
+        <activity
+            android:name=".authentification.LoginActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Écran d'inscription -->
+        <activity
+            android:name=".authentification.RegisterActivity"
+            android:exported="false" />
+
+        <!-- Tableau de bord du Chef -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="false" />
+
+        <!-- Tableau de bord du Bénévole -->
+        <activity
+            android:name=".BenevoleActivity"
+            android:exported="false" />
+
+        <!-- Écran de messagerie -->
+        <activity
+            android:name=".ChatActivity"
+            android:exported="false" />
+
+    </application>
+
+</manifest>
