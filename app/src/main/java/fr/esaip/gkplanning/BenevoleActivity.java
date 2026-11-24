@@ -1,4 +1,3 @@
-
 package fr.esaip.gkplanning;
 
 import android.content.Context;
@@ -17,6 +16,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.ListenerRegistration;
 import com.journeyapps.barcodescanner.ScanContract;
 import com.journeyapps.barcodescanner.ScanOptions;
 
@@ -52,6 +52,9 @@ public class BenevoleActivity extends AppCompatActivity {
     private MissionAdapter upcomingAdapter, completedAdapter;
 
     private ParticipationRepository participationRepository;
+
+    // Écoute des messages non lus (pastille du bouton Messagerie)
+    private ListenerRegistration unreadListener;
 
     private MissionEntity missionEnCoursDeScan;
 
@@ -99,6 +102,12 @@ public class BenevoleActivity extends AppCompatActivity {
         rvBenevoleCompletedTasks = findViewById(R.id.rvBenevoleCompletedTasks);
 
         loadBenevoleProfileInfo();
+
+        // Rendre le bénévole visible dans la messagerie des autres
+        PublicProfileHelper.save(this);
+
+        // Pastille : nombre de messages non lus sur le bouton Messagerie
+        unreadListener = UnreadBadgeHelper.listen(findViewById(R.id.tvBadgeMessages));
 
         participationRepository = new ParticipationRepository();
 
@@ -436,6 +445,10 @@ public class BenevoleActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+
+        if (unreadListener != null) {
+            unreadListener.remove();
+        }
 
         if (participationRepository != null) {
             participationRepository.stopEcouterMesParticipations();

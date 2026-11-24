@@ -24,15 +24,24 @@ public class MissionTableAdapter extends RecyclerView.Adapter<MissionTableAdapte
         void onQrClick(MissionEntity mission);
     }
 
+    public interface OnDeleteClickListener {
+        void onDeleteClick(MissionEntity mission);
+    }
+
     private List<MissionEntity> missions = new ArrayList<>();
     private final OnQrClickListener qrListener;
+    private OnDeleteClickListener deleteListener;
 
     public MissionTableAdapter(OnQrClickListener qrListener) {
         this.qrListener = qrListener;
     }
 
+    public void setOnDeleteClickListener(OnDeleteClickListener deleteListener) {
+        this.deleteListener = deleteListener;
+    }
+
     public void setMissions(List<MissionEntity> nouvelles) {
-        this.missions = nouvelles;
+        this.missions = nouvelles != null ? nouvelles : new ArrayList<>();
         notifyDataSetChanged();
     }
 
@@ -64,10 +73,15 @@ public class MissionTableAdapter extends RecyclerView.Adapter<MissionTableAdapte
             b.tvMissionLink.setOnClickListener(v -> ouvrirCarte(v.getContext(), lieu.trim()));
         }
 
-        // Correction : Utilise l'ID correct défini dans ton XML (btnShareQr ou btnScan)
         b.btnShareQr.setOnClickListener(v -> {
             if (qrListener != null) {
                 qrListener.onQrClick(m);
+            }
+        });
+
+        b.btnDeleteMission.setOnClickListener(v -> {
+            if (deleteListener != null) {
+                deleteListener.onDeleteClick(m);
             }
         });
 

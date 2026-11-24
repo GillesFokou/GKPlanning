@@ -1,4 +1,3 @@
-
 package fr.esaip.gkplanning;
 
 import android.app.DatePickerDialog;
@@ -107,6 +106,11 @@ public class MainActivity extends AppCompatActivity {
         // Initialiser la liste des missions
         missionAdapter = new MissionTableAdapter(
                 mission -> showQrDialog(mission)
+        );
+
+        // Suppression d'une mission (bouton poubelle)
+        missionAdapter.setOnDeleteClickListener(
+                mission -> confirmDeleteMission(mission)
         );
 
         binding.rvMissions.setLayoutManager(
@@ -225,7 +229,7 @@ public class MainActivity extends AppCompatActivity {
         binding.tvBenevoleName.setText("Nom : " + lastName);
         binding.rvBenevoles.setText("Prénom : " + firstName);
         binding.tvBenevoleCity.setText("Ville : " + city);
-        binding.tvRoleLabel.setText("Poste : Responsable");
+        binding.tvRoleLabel.setText("Responsable");
     }
 
     private void showDateTime() {
@@ -333,6 +337,51 @@ public class MainActivity extends AppCompatActivity {
 
             binding.tvBadgeMessages.setVisibility(View.VISIBLE);
         }
+    }
+
+    // Demander confirmation avant de supprimer une mission
+    private void confirmDeleteMission(MissionEntity mission) {
+
+        new AlertDialog.Builder(this)
+                .setTitle("Supprimer la mission")
+                .setMessage("Voulez-vous vraiment supprimer « "
+                        + mission.getTitle() + " » ?")
+                .setPositiveButton("Supprimer",
+                        (dialog, which) -> deleteMission(mission))
+                .setNegativeButton("Annuler", null)
+                .show();
+    }
+
+    // Supprimer la mission dans Firestore (réservé au chef par les règles)
+    private void deleteMission(MissionEntity mission) {
+
+        String id = mission.getId();
+
+        if (id == null || id.isEmpty()) {
+            Toast.makeText(
+                    this,
+                    "Mission sans identifiant",
+                    Toast.LENGTH_SHORT
+            ).show();
+            return;
+        }
+
+        FirebaseFirestore.getInstance()
+                .collection("missions")
+                .document(id)
+                .delete()
+                .addOnSuccessListener(unused ->
+                        Toast.makeText(
+                                this,
+                                "Mission supprimée",
+                                Toast.LENGTH_SHORT
+                        ).show())
+                .addOnFailureListener(e ->
+                        Toast.makeText(
+                                this,
+                                "Suppression impossible : " + e.getMessage(),
+                                Toast.LENGTH_LONG
+                        ).show());
     }
 
     // Afficher le QR Code de la mission
@@ -619,11 +668,13 @@ public class MainActivity extends AppCompatActivity {
 
                     String missionId = UUID.randomUUID().toString();
 
+                    // Le statut doit être "PENDING" : les règles Firestore
+                    // n'autorisent la participation que sur une mission PENDING
                     MissionEntity newMission = new MissionEntity(
                             missionId,
                             title,
                             description,
-                            "En cours",
+                            "PENDING",
                             "",
                             currentUserId,
                             createdByName,

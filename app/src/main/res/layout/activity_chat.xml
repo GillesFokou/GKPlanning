@@ -16,6 +16,22 @@
         android:textColor="@color/colorPrimary"
         android:layout_marginBottom="12dp"/>
 
+    <!-- Bandeau : nouveaux messages non lus (caché quand il n'y en a pas) -->
+    <TextView
+        android:id="@+id/tvUnreadInfo"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="12dp"
+        android:background="@drawable/bg_badge"
+        android:paddingStart="12dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="8dp"
+        android:textColor="@android:color/white"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <Spinner
         android:id="@+id/spRecipients"
         android:layout_width="match_parent"

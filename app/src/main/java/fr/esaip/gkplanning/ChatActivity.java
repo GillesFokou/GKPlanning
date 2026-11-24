@@ -1,4 +1,3 @@
-
 package fr.esaip.gkplanning;
 
 import android.content.Context;
@@ -10,6 +9,7 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.Spinner;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
@@ -20,7 +20,6 @@ import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.ListenerRegistration;
-import com.google.firebase.firestore.Query;
 import com.google.firebase.firestore.QuerySnapshot;
 
 import java.util.ArrayList;
@@ -34,6 +33,9 @@ import fr.esaip.gkplanning.adapter.ChatAdapter;
 import fr.esaip.gkplanning.model.Message;
 
 public class ChatActivity extends AppCompatActivity {
+
+    // Identifiant du salon général (messages envoyés à tout le monde)
+    private static final String GLOBAL_ID = "ALL";
 
     private EditText etMessageInput;
     private Button btnSendMessage;
@@ -49,18 +51,22 @@ public class ChatActivity extends AppCompatActivity {
     private final List<UserProfile> recipients = new ArrayList<>();
     private final List<String> recipientNames = new ArrayList<>();
 
+    // Nombre de messages non lus, par expéditeur
+    private final Map<String, Integer> unreadBySender = new HashMap<>();
+    private ArrayAdapter<String> recipientsAdapter;
+    private TextView tvUnreadInfo;
+
     private final Map<String, Message> conversationMessages = new HashMap<>();
 
     private ListenerRegistration sentMessagesListener;
     private ListenerRegistration receivedMessagesListener;
     private ListenerRegistration recipientsListener;
+    private ListenerRegistration unreadListener;
 
     private String currentUserId;
     private String currentUserName;
     private String selectedReceiverId;
     private String selectedReceiverName;
-
-    private boolean spinnerInitialized = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -89,6 +95,7 @@ public class ChatActivity extends AppCompatActivity {
         btnSendMessage = findViewById(R.id.btnSendMessage);
         rvChatMessages = findViewById(R.id.rvChatMessages);
         spRecipients = findViewById(R.id.spRecipients);
+        tvUnreadInfo = findViewById(R.id.tvUnreadInfo);
 
         messageList = new ArrayList<>();
 
@@ -102,7 +109,43 @@ public class ChatActivity extends AppCompatActivity {
         chatAdapter = new ChatAdapter(messageList);
         rvChatMessages.setAdapter(chatAdapter);
 
+        // Liste des destinataires : adaptateur créé une seule fois
+        recipientsAdapter = new ArrayAdapter<>(
+                this,
+                android.R.layout.simple_spinner_item,
+                recipientNames
+        );
+        recipientsAdapter.setDropDownViewResource(
+                android.R.layout.simple_spinner_dropdown_item
+        );
+        spRecipients.setAdapter(recipientsAdapter);
+
+        // Le choix du destinataire est écouté une seule fois
+        spRecipients.setOnItemSelectedListener(
+                new AdapterView.OnItemSelectedListener() {
+
+                    @Override
+                    public void onItemSelected(
+                            AdapterView<?> parent,
+                            View view,
+                            int position,
+                            long id) {
+
+                        if (position >= 0 && position < recipients.size()) {
+                            openConversation(recipients.get(position));
+                        }
+                    }
+
+                    @Override
+                    public void onNothingSelected(AdapterView<?> parent) {
+                    }
+                });
+
+        // Rendre l'utilisateur visible dans la liste des autres
+        PublicProfileHelper.save(this);
+
         loadRecipients();
+        listenUnreadBySender();
 
         btnSendMessage.setOnClickListener(v -> {
             String text = etMessageInput.getText().toString().trim();
@@ -145,6 +188,9 @@ public class ChatActivity extends AppCompatActivity {
                     recipients.clear();
                     recipientNames.clear();
 
+                    // Premier choix : discussion générale
+                    recipients.add(new UserProfile(GLOBAL_ID, "Tout le monde", ""));
+
                     for (DocumentSnapshot doc : value.getDocuments()) {
 
                         String uid = doc.getId();
@@ -186,38 +232,9 @@ public class ChatActivity extends AppCompatActivity {
                         );
 
                         recipients.add(profile);
-
-                        recipientNames.add(
-                                fullName + " (" + roleLabel + ")"
-                        );
                     }
 
-                    ArrayAdapter<String> adapter =
-                            new ArrayAdapter<>(
-                                    this,
-                                    android.R.layout.simple_spinner_item,
-                                    recipientNames
-                            );
-
-                    adapter.setDropDownViewResource(
-                            android.R.layout.simple_spinner_dropdown_item
-                    );
-
-                    spRecipients.setAdapter(adapter);
-
-                    if (recipients.isEmpty()) {
-                        selectedReceiverId = null;
-                        selectedReceiverName = null;
-                        stopConversationListeners();
-
-                        messageList.clear();
-                        chatAdapter.notifyDataSetChanged();
-
-                        Toast.makeText(this,
-                                "Aucun destinataire disponible.",
-                                Toast.LENGTH_SHORT).show();
-                        return;
-                    }
+                    refreshRecipientNames();
 
                     int selectedPosition = 0;
 
@@ -231,39 +248,94 @@ public class ChatActivity extends AppCompatActivity {
                         }
                     }
 
+                    // Déclenche onItemSelected, qui ouvre la conversation
                     spRecipients.setSelection(selectedPosition);
+                });
+    }
 
-                    if (!spinnerInitialized) {
-                        spinnerInitialized = true;
+    // Reconstruit les noms de la liste, avec la bulle des messages non lus
+    private void refreshRecipientNames() {
 
-                        spRecipients.setOnItemSelectedListener(
-                                new AdapterView.OnItemSelectedListener() {
+        recipientNames.clear();
 
-                                    @Override
-                                    public void onItemSelected(
-                                            AdapterView<?> parent,
-                                            View view,
-                                            int position,
-                                            long id) {
+        for (UserProfile p : recipients) {
 
-                                        if (position < recipients.size()) {
-                                            UserProfile selected =
-                                                    recipients.get(position);
+            if (GLOBAL_ID.equals(p.uid)) {
+                recipientNames.add("Tout le monde (discussion générale)");
+                continue;
+            }
 
-                                            openConversation(selected);
-                                        }
-                                    }
+            String label = p.name + " (" + p.role + ")";
 
-                                    @Override
-                                    public void onNothingSelected(
-                                            AdapterView<?> parent) {
-                                    }
-                                });
+            Integer n = unreadBySender.get(p.uid);
 
-                    } else if (selectedPosition < recipients.size()) {
+            // La bulle reste tant que la discussion n'est pas ouverte
+            if (n != null && n > 0 && !p.uid.equals(selectedReceiverId)) {
+                label = "\u25CF " + n + "  " + label;
+            }
 
-                        openConversation(recipients.get(selectedPosition));
+            recipientNames.add(label);
+        }
+
+        recipientsAdapter.notifyDataSetChanged();
+    }
+
+    // Bandeau rouge : qui m'a écrit et combien de messages
+    private void updateUnreadInfo() {
+
+        int total = 0;
+        StringBuilder noms = new StringBuilder();
+
+        for (UserProfile p : recipients) {
+
+            if (GLOBAL_ID.equals(p.uid) || p.uid.equals(selectedReceiverId)) {
+                continue;
+            }
+
+            Integer n = unreadBySender.get(p.uid);
+
+            if (n == null || n <= 0) continue;
+
+            total += n;
+
+            if (noms.length() > 0) noms.append(", ");
+            noms.append(p.name).append(" (").append(n).append(")");
+        }
+
+        if (total == 0) {
+            tvUnreadInfo.setVisibility(View.GONE);
+        } else {
+            tvUnreadInfo.setText(
+                    total + (total > 1 ? " nouveaux messages : " : " nouveau message : ")
+                            + noms);
+            tvUnreadInfo.setVisibility(View.VISIBLE);
+        }
+    }
+
+    // Écoute les messages non lus reçus, regroupés par expéditeur
+    private void listenUnreadBySender() {
+
+        unreadListener = db.collection("messages")
+                .whereEqualTo("receiverId", currentUserId)
+                .whereEqualTo("read", false)
+                .addSnapshotListener((value, error) -> {
+
+                    if (error != null || value == null) return;
+
+                    unreadBySender.clear();
+
+                    for (DocumentSnapshot doc : value.getDocuments()) {
+
+                        String sender = doc.getString("senderId");
+
+                        if (sender == null) continue;
+
+                        Integer n = unreadBySender.get(sender);
+                        unreadBySender.put(sender, n == null ? 1 : n + 1);
                     }
+
+                    refreshRecipientNames();
+                    updateUnreadInfo();
                 });
     }
 
@@ -275,6 +347,10 @@ public class ChatActivity extends AppCompatActivity {
 
         selectedReceiverId = recipient.uid;
         selectedReceiverName = recipient.name;
+
+        // La discussion est ouverte : sa bulle disparaît
+        refreshRecipientNames();
+        updateUnreadInfo();
 
         stopConversationListeners();
 
@@ -289,11 +365,29 @@ public class ChatActivity extends AppCompatActivity {
 
         if (selectedReceiverId == null) return;
 
+        // Salon général : tous les messages envoyés à "ALL"
+        if (GLOBAL_ID.equals(selectedReceiverId)) {
+
+            sentMessagesListener = db.collection("messages")
+                    .whereEqualTo("receiverId", GLOBAL_ID)
+                    .addSnapshotListener((value, error) -> {
+
+                        if (error != null) {
+                            showConversationError(error.getMessage());
+                            return;
+                        }
+
+                        updateConversation(value, false);
+                    });
+
+            return;
+        }
+
         // Messages envoyés par l'utilisateur connecté
+        // (pas de orderBy : le tri est fait plus bas, donc pas d'index à créer)
         sentMessagesListener = db.collection("messages")
                 .whereEqualTo("senderId", currentUserId)
                 .whereEqualTo("receiverId", selectedReceiverId)
-                .orderBy("timestamp", Query.Direction.ASCENDING)
                 .addSnapshotListener((value, error) -> {
 
                     if (error != null) {
@@ -308,7 +402,6 @@ public class ChatActivity extends AppCompatActivity {
         receivedMessagesListener = db.collection("messages")
                 .whereEqualTo("senderId", selectedReceiverId)
                 .whereEqualTo("receiverId", currentUserId)
-                .orderBy("timestamp", Query.Direction.ASCENDING)
                 .addSnapshotListener((value, error) -> {
 
                     if (error != null) {
@@ -422,6 +515,11 @@ public class ChatActivity extends AppCompatActivity {
         if (recipientsListener != null) {
             recipientsListener.remove();
             recipientsListener = null;
+        }
+
+        if (unreadListener != null) {
+            unreadListener.remove();
+            unreadListener = null;
         }
     }
 
