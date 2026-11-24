@@ -1,11 +1,15 @@
 package fr.esaip.gkplanning.adapter;
 
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
+import android.net.Uri;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -15,87 +19,230 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
-import com.google.firebase.auth.FirebaseAuth;
 import com.google.zxing.BarcodeFormat;
 import com.google.zxing.common.BitMatrix;
 import com.google.zxing.qrcode.QRCodeWriter;
 import com.journeyapps.barcodescanner.BarcodeEncoder;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import fr.esaip.gkplanning.R;
 import fr.esaip.gkplanning.data.local.MissionEntity;
 
 public class MissionAdapter extends RecyclerView.Adapter<MissionAdapter.MissionViewHolder> {
 
+    public interface OnMissionActionListener {
+        void onChoiceChanged(MissionEntity mission, boolean checked);
+        void onScanClicked(MissionEntity mission);
+        void onCancelParticipation(MissionEntity mission);
+        void onDeleteMission(MissionEntity mission);
+    }
+
     private List<MissionEntity> missionList = new ArrayList<>();
+    private final boolean modeEffectuees;
+    private final boolean chefMode;
+    private OnMissionActionListener listener;
+
+    private Set<String> missionsChoisies = new HashSet<>();
+
+    public MissionAdapter(boolean modeEffectuees) {
+        this(modeEffectuees, false);
+    }
+
+    public MissionAdapter(boolean modeEffectuees, boolean chefMode) {
+        this.modeEffectuees = modeEffectuees;
+        this.chefMode = chefMode;
+    }
+
+    public void setOnMissionActionListener(OnMissionActionListener listener) {
+        this.listener = listener;
+    }
+
+    // Mettre à jour les participations depuis Firestore
+    public void setParticipations(Set<String> participations) {
+        this.missionsChoisies = participations != null
+                ? new HashSet<>(participations)
+                : new HashSet<>();
+
+        notifyDataSetChanged();
+    }
+
+    // Modifier localement l'état d'une participation
+    public void setParticipationState(String missionId, boolean participe) {
+
+        if (participe) {
+            missionsChoisies.add(missionId);
+        } else {
+            missionsChoisies.remove(missionId);
+        }
+
+        for (int i = 0; i < missionList.size(); i++) {
+            String id = missionList.get(i).getId();
+            if (id != null && id.equals(missionId)) {
+                notifyItemChanged(i);
+                break;
+            }
+        }
+    }
 
     @NonNull
     @Override
     public MissionViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        View view = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_mission, parent, false);
+        View view = LayoutInflater.from(parent.getContext())
+                .inflate(R.layout.activity_mission, parent, false);
         return new MissionViewHolder(view);
     }
 
     @Override
     public void onBindViewHolder(@NonNull MissionViewHolder holder, int position) {
+
         MissionEntity mission = missionList.get(position);
         Context context = holder.itemView.getContext();
 
+        holder.tvNumber.setText(String.valueOf(position + 1));
         holder.tvTitle.setText(mission.getTitle());
         holder.tvDescription.setText(mission.getDescription());
 
         String status = mission.getStatus();
         holder.tvStatus.setText(status);
 
-        // Adaptation de la couleur du badge selon le statut avec ContextCompat
         if ("COMPLETED".equalsIgnoreCase(status)) {
-            holder.tvStatus.setBackgroundColor(ContextCompat.getColor(context, R.color.colorSuccess));
+            holder.tvStatus.setBackgroundColor(
+                    ContextCompat.getColor(context, R.color.colorSuccess));
         } else {
-            holder.tvStatus.setBackgroundColor(ContextCompat.getColor(context, R.color.colorPending));
+            holder.tvStatus.setBackgroundColor(
+                    ContextCompat.getColor(context, R.color.colorPending));
         }
 
-        // Récupération dynamique de l'UID de l'utilisateur connecté
-        String currentUserId = FirebaseAuth.getInstance().getCurrentUser() != null
-                ? FirebaseAuth.getInstance().getCurrentUser().getUid()
-                : "";
+        // Lieu : toujours visible
+        holder.btnMap.setVisibility(View.VISIBLE);
+        holder.btnMap.setOnClickListener(v -> {
+            String lieu = mission.getLocation();
 
-        // Affichage du bouton QR Code uniquement si la mission est liée à l'utilisateur
-        if (mission.getAssignedUserId() != null && mission.getAssignedUserId().equals(currentUserId)) {
+            if (lieu == null || lieu.isEmpty()) {
+                Toast.makeText(context, "Aucun lieu renseigné",
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            Uri uri = Uri.parse("geo:0,0?q=" + Uri.encode(lieu));
+            context.startActivity(new Intent(Intent.ACTION_VIEW, uri));
+        });
+
+        // Choix
+        holder.cbChoix.setOnCheckedChangeListener(null);
+
+        if (chefMode) {
+            holder.cbChoix.setVisibility(View.GONE);
+        } else if (modeEffectuees) {
+            // Mission effectuée : choix visible, coché et non modifiable
+            holder.cbChoix.setVisibility(View.VISIBLE);
+            holder.cbChoix.setChecked(true);
+            holder.cbChoix.setEnabled(false);
+        } else {
+            holder.cbChoix.setVisibility(View.VISIBLE);
+            holder.cbChoix.setEnabled(true);
+
+            // Cocher automatiquement si le bénévole participe
+            holder.cbChoix.setChecked(
+                    missionsChoisies.contains(mission.getId()));
+
+            holder.cbChoix.setOnCheckedChangeListener((btn, checked) -> {
+                if (listener != null) {
+                    listener.onChoiceChanged(mission, checked);
+                }
+            });
+        }
+
+        // Scan
+        if (chefMode) {
+            holder.btnScan.setVisibility(View.GONE);
+            holder.btnScan.setOnClickListener(null);
+        } else if (modeEffectuees) {
+            // Mission effectuée : bouton visible mais désactivé
+            holder.btnScan.setVisibility(View.VISIBLE);
+            holder.btnScan.setEnabled(false);
+            holder.btnScan.setText("Scanné");
+            holder.btnScan.setOnClickListener(null);
+        } else {
+            holder.btnScan.setVisibility(View.VISIBLE);
+            holder.btnScan.setEnabled(true);
+            holder.btnScan.setText("Scan");
+            holder.btnScan.setOnClickListener(v -> {
+                if (listener != null) {
+                    listener.onScanClicked(mission);
+                }
+            });
+        }
+
+        // Annuler la participation (uniquement pour les missions à venir)
+        if (!chefMode && !modeEffectuees) {
+            holder.btnCancelParticipation.setVisibility(View.VISIBLE);
+            holder.btnCancelParticipation.setOnClickListener(v -> {
+                if (listener != null) {
+                    listener.onCancelParticipation(mission);
+                }
+            });
+        } else {
+            holder.btnCancelParticipation.setVisibility(View.GONE);
+            holder.btnCancelParticipation.setOnClickListener(null);
+        }
+
+        if (chefMode) {
             holder.btnShareQr.setVisibility(View.VISIBLE);
             holder.btnShareQr.setOnClickListener(v -> {
                 try {
-                    // 1. Génération du QR Code à partir de l'ID de la mission
                     QRCodeWriter writer = new QRCodeWriter();
                     BitMatrix bitMatrix = writer.encode(
-                            mission.getId(),
-                            BarcodeFormat.QR_CODE,
-                            500,
-                            500
-                    );
+                            mission.getId(), BarcodeFormat.QR_CODE, 500, 500);
+
                     BarcodeEncoder barcodeEncoder = new BarcodeEncoder();
                     Bitmap bitmap = barcodeEncoder.createBitmap(bitMatrix);
 
-                    // 2. Création d'une boîte de dialogue pour afficher l'image du QR Code
                     AlertDialog.Builder builder = new AlertDialog.Builder(context);
                     builder.setTitle("QR Code : " + mission.getTitle());
 
                     ImageView imageView = new ImageView(context);
                     imageView.setImageBitmap(bitmap);
                     imageView.setPadding(30, 30, 30, 30);
-                    builder.setView(imageView);
 
-                    builder.setPositiveButton("Fermer", (dialog, which) -> dialog.dismiss());
+                    builder.setView(imageView);
+                    builder.setPositiveButton("Fermer",
+                            (dialog, which) -> dialog.dismiss());
                     builder.show();
 
                 } catch (Exception e) {
                     e.printStackTrace();
-                    Toast.makeText(context, "Erreur lors de la génération du QR Code", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(context,
+                            "Erreur lors de la génération du QR Code",
+                            Toast.LENGTH_SHORT).show();
                 }
             });
         } else {
             holder.btnShareQr.setVisibility(View.GONE);
+            holder.btnShareQr.setOnClickListener(null);
+        }
+
+        if (chefMode) {
+            holder.btnDeleteMission.setVisibility(View.VISIBLE);
+            holder.btnDeleteMission.setOnClickListener(v -> {
+                new AlertDialog.Builder(context)
+                        .setTitle("Supprimer la mission")
+                        .setMessage("Voulez-vous vraiment supprimer cette mission ?")
+                        .setPositiveButton("Supprimer", (dialog, which) -> {
+                            if (listener != null) {
+                                listener.onDeleteMission(mission);
+                            }
+                        })
+                        .setNegativeButton("Annuler", null)
+                        .show();
+            });
+        } else {
+            holder.btnDeleteMission.setVisibility(View.GONE);
+            holder.btnDeleteMission.setOnClickListener(null);
         }
     }
 
@@ -104,22 +251,36 @@ public class MissionAdapter extends RecyclerView.Adapter<MissionAdapter.MissionV
         return missionList.size();
     }
 
-    // Méthode de mise à jour de la liste depuis le ViewModel
     public void setMissions(List<MissionEntity> missions) {
-        this.missionList = missions;
+        this.missionList = missions != null ? missions : new ArrayList<>();
         notifyDataSetChanged();
     }
 
     static class MissionViewHolder extends RecyclerView.ViewHolder {
-        TextView tvTitle, tvDescription, tvStatus;
-        Button btnShareQr;
+
+        TextView tvNumber, tvTitle, tvDescription, tvStatus;
+        ImageButton btnMap;
+        CheckBox cbChoix;
+        Button btnScan, btnShareQr, btnCancelParticipation, btnDeleteMission;
 
         public MissionViewHolder(@NonNull View itemView) {
             super(itemView);
+
+            tvNumber = itemView.findViewById(R.id.tvMissionNumber);
             tvTitle = itemView.findViewById(R.id.tvMissionTitle);
             tvDescription = itemView.findViewById(R.id.tvMissionDescription);
             tvStatus = itemView.findViewById(R.id.tvMissionStatus);
+
+            btnMap = itemView.findViewById(R.id.btnMap);
+            cbChoix = itemView.findViewById(R.id.cbChoix);
+            btnScan = itemView.findViewById(R.id.btnScan);
             btnShareQr = itemView.findViewById(R.id.btnShareQr);
+
+            btnCancelParticipation =
+                    itemView.findViewById(R.id.btnCancelParticipation);
+
+            btnDeleteMission =
+                    itemView.findViewById(R.id.btnDeleteMission);
         }
     }
 }

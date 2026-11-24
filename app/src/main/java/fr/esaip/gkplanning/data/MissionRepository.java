@@ -1,48 +1,73 @@
+
 package fr.esaip.gkplanning.data;
 
 import android.app.Application;
-import androidx.lifecycle.LiveData;
+import android.util.Log;
 
+import androidx.lifecycle.LiveData;
+import androidx.lifecycle.MutableLiveData;
+
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.firestore.DocumentChange;
+import com.google.firebase.firestore.DocumentSnapshot;
+import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.FirebaseFirestoreException;
+import com.google.firebase.firestore.ListenerRegistration;
+import com.google.firebase.firestore.Query;
+import com.google.firebase.firestore.SetOptions;
+
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import fr.esaip.gkplanning.data.local.AppDatabase;
 import fr.esaip.gkplanning.data.local.MissionDao;
 import fr.esaip.gkplanning.data.local.MissionEntity;
-import fr.esaip.gkplanning.data.remote.ApiClient;
-import fr.esaip.gkplanning.data.remote.ApiService;
-import retrofit2.Call;
-import retrofit2.Callback;
-import retrofit2.Response;
 
 public class MissionRepository {
 
+    private static final String TAG = "MissionRepository";
+    private static final String COLLECTION = "missions";
+
+    private static final int LIMITE_MISSIONS = 50;
+
     private final MissionDao missionDao;
-    private final ApiService apiService;
+    private final FirebaseFirestore firestore;
     private final LiveData<List<MissionEntity>> allMissions;
     private final LiveData<Integer> completedCount;
     private final LiveData<Integer> pendingCount;
     private final ExecutorService executorService;
 
+    private ListenerRegistration listener;
+
+    private final MutableLiveData<String> syncError = new MutableLiveData<>();
+    private String derniereErreur = null;
+
     public MissionRepository(Application application) {
-        // Initialisation de Room
         AppDatabase database = AppDatabase.getDatabase(application);
         missionDao = database.missionDao();
         allMissions = missionDao.getAllMissions();
         completedCount = missionDao.getCompletedCount();
         pendingCount = missionDao.getPendingCount();
 
-        // Initialisation de Retrofit
-        apiService = ApiClient.getApiService();
-
-        // Threads en arrière-plan pour ne jamais bloquer l'UI Thread
+        firestore = FirebaseFirestore.getInstance();
         executorService = Executors.newFixedThreadPool(2);
     }
 
-    // --- ACCÈS AUX DONNÉES LOCALES (ROOM) ---
-
     public LiveData<List<MissionEntity>> getAllMissions() {
+        return allMissions;
+    }
+
+    public LiveData<List<MissionEntity>> getActiveMissions(long now) {
+        return missionDao.getActiveMissions(now);
+    }
+
+    // Méthode conservée temporairement pour ne pas casser MissionModel.
+    // Les participations individuelles seront gérées séparément.
+    public LiveData<List<MissionEntity>> getMissionsForUser(String userId) {
         return allMissions;
     }
 
@@ -54,52 +79,171 @@ public class MissionRepository {
         return pendingCount;
     }
 
+    public LiveData<String> getSyncError() {
+        return syncError;
+    }
+
     public void insert(MissionEntity mission) {
         executorService.execute(() -> missionDao.insertMission(mission));
+
+        Map<String, Object> data = new HashMap<>();
+
+        data.put("id", mission.getId());
+        data.put("title", mission.getTitle());
+        data.put("description", mission.getDescription());
+        data.put("status", mission.getStatus());
+        data.put("location", mission.getLocation() == null ? "" : mission.getLocation());
+
+        data.put("createdBy", mission.getCreatedBy());
+        data.put("createdByName", mission.getCreatedByName());
+        data.put("maxVolunteers", mission.getMaxVolunteers());
+        data.put("expirationAt", mission.getExpirationAt());
+
+        data.put("createdAt", System.currentTimeMillis());
+        data.put("volunteersCount", 0);
+        data.put("archived", false);
+
+        firestore.collection(COLLECTION).document(mission.getId())
+                .set(data)
+                .addOnFailureListener(this::signalerErreur);
     }
 
     public void updateStatus(String missionId, String newStatus) {
-        // 1. Mise à jour immédiate en local (Offline-First)
-        executorService.execute(() -> {
-            missionDao.updateMissionStatus(missionId, newStatus, true); // Marqué comme synchronisé ou géré selon votre logique
-        });
+        executorService.execute(() ->
+                missionDao.updateMissionStatus(missionId, newStatus, false));
 
-        // 2. Propagation vers le serveur distant via Retrofit
-        apiService.updateMissionStatus(missionId, newStatus).enqueue(new Callback<Void>() {
-            @Override
-            public void onResponse(Call<Void> call, Response<Void> response) {
-                if (response.isSuccessful()) {
-                    // Statut mis à jour avec succès sur le serveur distant
+        Map<String, Object> data = new HashMap<>();
+        data.put("status", newStatus);
+
+        if ("COMPLETED".equalsIgnoreCase(newStatus)
+                && FirebaseAuth.getInstance().getCurrentUser() != null) {
+            data.put("completedBy",
+                    FirebaseAuth.getInstance().getCurrentUser().getUid());
+            data.put("completedAt", System.currentTimeMillis());
+        }
+
+        firestore.collection(COLLECTION).document(missionId)
+                .set(data, SetOptions.merge())
+                .addOnSuccessListener(unused -> executorService.execute(() ->
+                        missionDao.updateMissionStatus(missionId, newStatus, true)))
+                .addOnFailureListener(this::signalerErreur);
+    }
+
+    public void deleteMission(String missionId) {
+        firestore.collection(COLLECTION).document(missionId)
+                .delete()
+                .addOnSuccessListener(unused -> executorService.execute(() ->
+                        missionDao.deleteMission(missionId)))
+                .addOnFailureListener(this::signalerErreur);
+    }
+
+    public void fetchMissionsFromServer(String userId) {
+        ecouterMissions(userId);
+    }
+
+    public void listenAllMissions() {
+        ecouterMissions(null);
+    }
+
+    public void stopListening() {
+        if (listener != null) {
+            listener.remove();
+            listener = null;
+        }
+    }
+
+    private void ecouterMissions(String userId) {
+        stopListening();
+
+        Query requete = firestore.collection(COLLECTION)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(LIMITE_MISSIONS);
+
+        listener = requete.addSnapshotListener((snapshot, error) -> {
+            if (error != null || snapshot == null) {
+                signalerErreur(error);
+                return;
+            }
+
+            derniereErreur = null;
+
+            final List<MissionEntity> aEnregistrer = new ArrayList<>();
+
+            for (DocumentChange changement : snapshot.getDocumentChanges()) {
+
+                // On conserve les missions retirées de la requête dans Room.
+                // Une mission expirée ne doit pas être supprimée de l'historique.
+                if (changement.getType() == DocumentChange.Type.REMOVED) {
+                    continue;
+                }
+
+                MissionEntity mission = versEntite(
+                        changement.getDocument(), userId);
+
+                if (mission != null) {
+                    aEnregistrer.add(mission);
                 }
             }
 
-            @Override
-            public void onFailure(Call<Void> call, Throwable t) {
-                // Pas de réseau : l'application reste fonctionnelle grâce à Room
+            if (!aEnregistrer.isEmpty()) {
+                executorService.execute(() -> {
+                    for (MissionEntity mission : aEnregistrer) {
+                        missionDao.insertMission(mission);
+                    }
+                });
             }
         });
     }
 
-    // --- SYNCHRONISATION RÉSEAU (RETROFIT) ---
+    private MissionEntity versEntite(DocumentSnapshot doc, String userId) {
 
-    public void fetchMissionsFromServer(String userId) {
-        apiService.getMissionsForUser(userId).enqueue(new Callback<List<MissionEntity>>() {
-            @Override
-            public void onResponse(Call<List<MissionEntity>> call, Response<List<MissionEntity>> response) {
-                if (response.isSuccessful() && response.body() != null) {
-                    executorService.execute(() -> {
-                        for (MissionEntity mission : response.body()) {
-                            mission.setSynced(true);
-                            missionDao.insertMission(mission);
-                        }
-                    });
-                }
-            }
+        String status = doc.getString("status");
 
-            @Override
-            public void onFailure(Call<List<MissionEntity>> call, Throwable t) {
-                // En cas d'échec du réseau, l'application continue de fonctionner grâce à Room
+        MissionEntity mission = new MissionEntity(
+                doc.getId(),
+                doc.getString("title"),
+                doc.getString("description"),
+                status == null ? "PENDING" : status,
+                "",
+                doc.getString("createdBy"),
+                doc.getString("createdByName"),
+                doc.getLong("maxVolunteers") == null
+                        ? 0 : doc.getLong("maxVolunteers").intValue(),
+                doc.getLong("expirationAt") == null
+                        ? 0 : doc.getLong("expirationAt"),
+                true
+        );
+
+        mission.setLocation(doc.getString("location"));
+
+        return mission;
+    }
+
+    private void signalerErreur(Exception e) {
+        String message;
+
+        if (e instanceof FirebaseFirestoreException) {
+            FirebaseFirestoreException.Code code =
+                    ((FirebaseFirestoreException) e).getCode();
+
+            if (code == FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED) {
+                message = "Limite quotidienne du serveur atteinte : l'application continue avec les données du téléphone.";
+            } else if (code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                message = "Accès refusé par le serveur (vérifiez les règles Firestore).";
+            } else if (code == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                return;
+            } else {
+                message = "Erreur de synchronisation avec le serveur.";
             }
-        });
+        } else {
+            message = "Erreur de synchronisation avec le serveur.";
+        }
+
+        Log.e(TAG, message, e);
+
+        if (!message.equals(derniereErreur)) {
+            derniereErreur = message;
+            syncError.postValue(message);
+        }
     }
 }

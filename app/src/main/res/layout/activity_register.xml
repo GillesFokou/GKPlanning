@@ -21,7 +21,6 @@
             android:textStyle="bold"
             android:layout_marginBottom="24dp"
             android:textColor="@android:color/black"
-            android:textColorHint="@android:color/darker_gray"
             android:layout_marginTop="16dp"/>
 
         <EditText
@@ -67,20 +66,21 @@
             android:hint="Poste / Fonction"
             android:inputType="text"
             android:padding="12dp"
+            android:layout_marginBottom="12dp"
             android:textColor="@android:color/black"
             android:textColorHint="@android:color/darker_gray"
-            android:layout_marginBottom="12dp"
             android:background="@color/colorSurface"/>
 
+        <!-- Libellé du choix du rôle -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:text="Rôle"
             android:textSize="14sp"
             android:textStyle="bold"
             android:layout_marginBottom="4dp"
-            android:textColor="@android:color/black"
-            android:textColorHint="@android:color/darker_gray"
-            android:layout_marginStart="4dp"/>
+            android:layout_marginStart="4dp"
+            android:textColor="@android:color/black"/>
 
         <Spinner
             android:id="@+id/spinnerRegisterRole"
@@ -88,9 +88,20 @@
             android:layout_height="wrap_content"
             android:padding="12dp"
             android:layout_marginBottom="12dp"
+            android:background="@color/colorSurface"/>
+
+        <EditText
+            android:id="@+id/etRegisterChefCode"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Code chef"
+            android:inputType="textPassword"
+            android:padding="12dp"
+            android:layout_marginBottom="12dp"
             android:textColor="@android:color/black"
             android:textColorHint="@android:color/darker_gray"
-            android:background="@color/colorSurface"/>
+            android:background="@color/colorSurface"
+            android:visibility="gone"/>
 
         <EditText
             android:id="@+id/etRegisterEmail"
@@ -99,9 +110,9 @@
             android:hint="Adresse email"
             android:inputType="textEmailAddress"
             android:padding="12dp"
+            android:layout_marginBottom="12dp"
             android:textColor="@android:color/black"
             android:textColorHint="@android:color/darker_gray"
-            android:layout_marginBottom="12dp"
             android:background="@color/colorSurface"/>
 
         <EditText
@@ -145,14 +156,17 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="S'inscrire"
+            android:onClick="clicSubmitButton"
             android:backgroundTint="@color/colorPrimary"
             android:textColor="@android:color/white"
             android:padding="12dp"/>
+
         <Button
             android:id="@+id/btnBackToLogin"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="Retour à la connexion"
+            android:onClick="clicBackToLoginButton"
             android:backgroundTint="@color/colorPrimary"
             android:textColor="@android:color/white"
             android:padding="12dp"

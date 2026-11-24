@@ -1,3 +1,4 @@
+
 package fr.esaip.gkplanning.adapter;
 
 import android.view.LayoutInflater;
@@ -17,33 +18,66 @@ import fr.esaip.gkplanning.model.Message;
 
 public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.ChatViewHolder> {
 
-    private List<Message> messageList;
-    private String currentUserId;
+    private final List<Message> messageList;
+    private final String currentUserId;
 
     public ChatAdapter(List<Message> messageList) {
         this.messageList = messageList;
-        this.currentUserId = FirebaseAuth.getInstance().getCurrentUser() != null
-                ? FirebaseAuth.getInstance().getCurrentUser().getUid()
-                : "";
+
+        if (FirebaseAuth.getInstance().getCurrentUser() != null) {
+            currentUserId = FirebaseAuth.getInstance()
+                    .getCurrentUser().getUid();
+        } else {
+            currentUserId = "";
+        }
     }
 
     @NonNull
     @Override
-    public ChatViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        View view = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_message, parent, false);
+    public ChatViewHolder onCreateViewHolder(
+            @NonNull ViewGroup parent,
+            int viewType) {
+
+        View view = LayoutInflater.from(parent.getContext())
+                .inflate(R.layout.item_message, parent, false);
+
         return new ChatViewHolder(view);
     }
 
     @Override
-    public void onBindViewHolder(@NonNull ChatViewHolder holder, int position) {
-        Message message = messageList.get(position);
-        holder.tvSenderName.setText(message.getSenderName());
-        holder.tvMessageText.setText(message.getMessageText());
+    public void onBindViewHolder(
+            @NonNull ChatViewHolder holder,
+            int position) {
 
-        // Optionnel : Indiquer "Moi" si c'est l'utilisateur connecté
-        if (message.getSenderId().equals(currentUserId)) {
-            holder.tvSenderName.setText("Moi");
+        Message message = messageList.get(position);
+
+        boolean isMine = currentUserId.equals(message.getSenderId());
+
+        holder.tvSenderName.setText(
+                isMine ? "Moi" :
+                        (message.getSenderName() != null
+                         ? message.getSenderName()
+                         : "Utilisateur")
+        );
+
+        holder.tvMessageText.setText(
+                message.getMessageText() != null
+                        ? message.getMessageText()
+                        : ""
+        );
+
+        // Alignement des bulles
+        androidx.constraintlayout.widget.ConstraintLayout.LayoutParams params =
+                (androidx.constraintlayout.widget.ConstraintLayout.LayoutParams)
+                        holder.messageContainer.getLayoutParams();
+
+        if (isMine) {
+            params.horizontalBias = 1.0f;
+        } else {
+            params.horizontalBias = 0.0f;
         }
+
+        holder.messageContainer.setLayoutParams(params);
     }
 
     @Override
@@ -52,12 +86,17 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.ChatViewHolder
     }
 
     public static class ChatViewHolder extends RecyclerView.ViewHolder {
-        TextView tvSenderName, tvMessageText;
+
+        TextView tvSenderName;
+        TextView tvMessageText;
+        View messageContainer;
 
         public ChatViewHolder(@NonNull View itemView) {
             super(itemView);
+
             tvSenderName = itemView.findViewById(R.id.tvSenderName);
             tvMessageText = itemView.findViewById(R.id.tvMessageText);
+            messageContainer = itemView.findViewById(R.id.messageContainer);
         }
     }
 }

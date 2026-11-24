@@ -1,16 +1,22 @@
+
 package fr.esaip.gkplanning;
 
+import android.app.DatePickerDialog;
+import android.app.TimePickerDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.os.Bundle;
+import android.text.InputType;
 import android.view.View;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.EdgeToEdge;
-import androidx.activity.result.ActivityResultLauncher;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
@@ -22,15 +28,22 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.ListenerRegistration;
 import com.google.firebase.firestore.Query;
-import com.journeyapps.barcodescanner.ScanContract;
-import com.journeyapps.barcodescanner.ScanOptions;
+import com.google.zxing.BarcodeFormat;
+import com.journeyapps.barcodescanner.BarcodeEncoder;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
-import fr.esaip.gkplanning.adapter.MissionAdapter;
+import fr.esaip.gkplanning.adapter.AvailabilityAdapter;
+import fr.esaip.gkplanning.adapter.MissionTableAdapter;
+import fr.esaip.gkplanning.authentification.LoginActivity;
 import fr.esaip.gkplanning.data.local.MissionEntity;
 import fr.esaip.gkplanning.databinding.ActivityMainBinding;
 import fr.esaip.gkplanning.model.MissionModel;
@@ -38,206 +51,617 @@ import fr.esaip.gkplanning.model.MissionModel;
 public class MainActivity extends AppCompatActivity {
 
     private ActivityMainBinding binding;
+
     private MissionModel missionModel;
-    private MissionAdapter missionAdapter;
+    private MissionTableAdapter missionAdapter;
+    private AvailabilityAdapter availabilityAdapter;
 
-    // 1. Définition du launcher pour récupérer le résultat du scan QR Code
-    private final ActivityResultLauncher<ScanOptions> barcodeLauncher = registerForActivityResult(new ScanContract(), result -> {
-        if (result.getContents() == null) {
-            Toast.makeText(this, "Scan annulé", Toast.LENGTH_SHORT).show();
-        } else {
-            String scannedMissionId = result.getContents(); // Le QR code contient l'ID de la mission
-
-            // Mise à jour du statut dans Room (passe à "COMPLETED")
-            missionModel.updateStatus(scannedMissionId, "COMPLETED");
-
-            Toast.makeText(this, "Mission validée avec succès !", Toast.LENGTH_LONG).show();
-        }
-    });
+    private ListenerRegistration availabilitiesListener;
+    private ListenerRegistration messagesListener;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        // Vérifier la connexion Firebase
+        if (FirebaseAuth.getInstance().getCurrentUser() == null) {
+            goToLogin();
+            return;
+        }
+
+        // Vérifier le rôle de l'utilisateur
+        String role = getSharedPreferences("UserPrefs", MODE_PRIVATE)
+                .getString("USER_ROLE", "benevole");
+
+        if (!"chef".equalsIgnoreCase(role)) {
+            startActivity(new Intent(this, BenevoleActivity.class));
+            finish();
+            return;
+        }
+
         EdgeToEdge.enable(this);
 
         binding = ActivityMainBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.main, (v, insets) -> {
-            Insets systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-            v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom);
+
+            Insets systemBars = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars()
+            );
+
+            v.setPadding(
+                    systemBars.left,
+                    systemBars.top,
+                    systemBars.right,
+                    systemBars.bottom
+            );
+
             return insets;
         });
 
-        // 2. Chargement des informations du profil Chef (Nom, Ville, Poste)
+        // Charger les informations du chef
         loadChefProfileInfo();
+        showDateTime();
 
-        // 3. Configuration du RecyclerView pour les missions du chef
-        missionAdapter = new MissionAdapter();
-        binding.rvMissions.setLayoutManager(new LinearLayoutManager(this));
+        // Initialiser la liste des missions
+        missionAdapter = new MissionTableAdapter(
+                mission -> showQrDialog(mission)
+        );
+
+        binding.rvMissions.setLayoutManager(
+                new LinearLayoutManager(this)
+        );
+
         binding.rvMissions.setAdapter(missionAdapter);
 
-        // 4. Initialisation du ViewModel
-        missionModel = new ViewModelProvider(this).get(MissionModel.class);
+        // Initialiser le ViewModel
+        missionModel = new ViewModelProvider(this)
+                .get(MissionModel.class);
 
-        // 5. Observation des données Room pour alimenter la liste et la courbe
+        missionModel.listenAllMissions();
+
         missionModel.getAllMissions().observe(this, missions -> {
+
             if (missions != null) {
                 missionAdapter.setMissions(missions);
-                updateLineChart(missions); // Met à jour la courbe d'évolution
+                updateLineChart(missions);
             }
         });
 
-        // 6. Chargement des disponibilités des bénévoles depuis Firestore
+        missionModel.getSyncError().observe(this, message -> {
+
+            if (message != null) {
+                Toast.makeText(
+                        this,
+                        message,
+                        Toast.LENGTH_LONG
+                ).show();
+            }
+        });
+
+        // Initialiser les disponibilités des bénévoles
+        availabilityAdapter = new AvailabilityAdapter();
+
+        binding.rvAvailabilities.setLayoutManager(
+                new LinearLayoutManager(this)
+        );
+
+        binding.rvAvailabilities.setAdapter(availabilityAdapter);
+
         loadVolunteersAvailabilities();
 
-        // 7. Action du bouton fixe pour créer une mission
-        binding.btnCreateMission.setOnClickListener(v -> showAddMissionDialog());
+        // Écouter les messages non lus
+        listenUnreadMessages();
 
-        // 8. Action pour ouvrir la messagerie (Chat) du Chef
-        View btnOpenChat = binding.getRoot().findViewById(R.id.btnOpenChat);
-        if (btnOpenChat != null) {
-            btnOpenChat.setOnClickListener(v -> {
-                Intent intent = new Intent(MainActivity.this, ChatActivity.class);
-                startActivity(intent);
-            });
+        binding.btnBenevoleChat.setOnClickListener(v -> {
+            Intent intent = new Intent(
+                    MainActivity.this,
+                    ChatActivity.class
+            );
+
+            startActivity(intent);
+        });
+
+
+        binding.btnCreateMission.setOnClickListener(v ->
+                showAddMissionDialog()
+        );
+
+        // Déconnexion
+        binding.btnLogout.setOnClickListener(v -> {
+
+            FirebaseAuth.getInstance().signOut();
+
+            getSharedPreferences("UserPrefs", MODE_PRIVATE)
+                    .edit()
+                    .clear()
+                    .apply();
+
+            goToLogin();
+        });
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+
+        if (availabilitiesListener != null) {
+            availabilitiesListener.remove();
+        }
+
+        if (messagesListener != null) {
+            messagesListener.remove();
         }
     }
 
-    /**
-     * Charge les informations du chef enregistrées dans les SharedPreferences lors de l'inscription
-     */
+    private void goToLogin() {
+
+        Intent intent = new Intent(
+                this,
+                LoginActivity.class
+        );
+
+        intent.setFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK |
+                        Intent.FLAG_ACTIVITY_CLEAR_TASK
+        );
+
+        startActivity(intent);
+        finish();
+    }
+
     private void loadChefProfileInfo() {
-        SharedPreferences prefs = getSharedPreferences("UserPrefs", Context.MODE_PRIVATE);
+
+        SharedPreferences prefs = getSharedPreferences(
+                "UserPrefs",
+                Context.MODE_PRIVATE
+        );
+
         String firstName = prefs.getString("USER_FIRSTNAME", "");
         String lastName = prefs.getString("USER_LASTNAME", "");
         String city = prefs.getString("USER_CITY", "");
-        String job = prefs.getString("USER_JOB", "");
 
-        // Si vous avez des TextViews correspondants dans activity_main.xml, vous pouvez les assigner ici :
-        // Ex: binding.tvChefName.setText("Nom : " + firstName + " " + lastName);
-        // Ex: binding.tvChefCity.setText("Ville : " + city);
-        // Ex: binding.tvChefJob.setText("Poste : " + job);
+        binding.tvBenevoleName.setText("Nom : " + lastName);
+        binding.rvBenevoles.setText("Prénom : " + firstName);
+        binding.tvBenevoleCity.setText("Ville : " + city);
+        binding.tvRoleLabel.setText("Poste : Responsable");
     }
 
-    /**
-     * Charge et affiche en temps réel les disponibilités des bénévoles depuis Firestore
-     */
+    private void showDateTime() {
+
+        String maintenant = new SimpleDateFormat(
+                "dd/MM/yyyy HH:mm",
+                Locale.FRANCE
+        ).format(new Date());
+
+        binding.tvDateTime.setText(maintenant);
+    }
+
     private void loadVolunteersAvailabilities() {
-        FirebaseFirestore.getInstance().collection("availabilities")
+
+        availabilitiesListener = FirebaseFirestore.getInstance()
+                .collection("availabilities")
                 .orderBy("timestamp", Query.Direction.DESCENDING)
                 .addSnapshotListener((value, error) -> {
-                    if (error != null || value == null) {
+
+                    if (error != null) {
+                        Toast.makeText(
+                                this,
+                                "Erreur de chargement des disponibilités : "
+                                        + error.getMessage(),
+                                Toast.LENGTH_LONG
+                        ).show();
                         return;
                     }
 
-                    StringBuilder summary = new StringBuilder("Disponibilités des bénévoles :\n");
+                    if (value == null) {
+                        return;
+                    }
+
+                    List<AvailabilityAdapter.Item> items =
+                            new ArrayList<>();
+
                     for (DocumentSnapshot doc : value.getDocuments()) {
+
                         String name = doc.getString("benevoleName");
                         String date = doc.getString("date");
+
                         if (name != null && date != null) {
-                            summary.append("• ").append(name).append(" : ").append(date).append("\n");
+                            items.add(
+                                    new AvailabilityAdapter.Item(name, date)
+                            );
                         }
                     }
 
-                    // Assurez-vous d'avoir un TextView nommé tvAvailabilitiesList dans activity_main.xml
-                    if (binding.tvAvailabilitiesList != null) {
-                        if (value.isEmpty()) {
-                            binding.tvAvailabilitiesList.setText("Aucune disponibilité enregistrée.");
-                        } else {
-                            binding.tvAvailabilitiesList.setText(summary.toString());
-                        }
+                    availabilityAdapter.setItems(items);
+
+                    boolean vide = items.isEmpty();
+
+                    binding.rvAvailabilities.setVisibility(
+                            vide ? View.GONE : View.VISIBLE
+                    );
+
+                    binding.tvAvailabilitiesList.setVisibility(
+                            vide ? View.VISIBLE : View.GONE
+                    );
+
+                    if (vide) {
+                        binding.tvAvailabilitiesList.setText(
+                                "Aucune indisponibilité enregistrée."
+                        );
                     }
                 });
     }
 
-    // 9. Affichage de la boîte de dialogue pour créer une mission
+    // Compter les messages non lus reçus par le chef
+    private void listenUnreadMessages() {
+
+        if (FirebaseAuth.getInstance().getCurrentUser() == null) {
+            return;
+        }
+
+        String uid = FirebaseAuth.getInstance()
+                .getCurrentUser()
+                .getUid();
+
+        messagesListener = FirebaseFirestore.getInstance()
+                .collection("messages")
+                .whereEqualTo("receiverId", uid)
+                .whereEqualTo("read", false)
+                .addSnapshotListener((value, error) -> {
+
+                    if (error != null || value == null) {
+                        return;
+                    }
+
+                    updateMessageBadge(value.size());
+                });
+    }
+
+    private void updateMessageBadge(int count) {
+
+        if (count <= 0) {
+
+            binding.tvBadgeMessages.setVisibility(View.GONE);
+
+        } else {
+
+            binding.tvBadgeMessages.setText(
+                    count > 99 ? "99+" : String.valueOf(count)
+            );
+
+            binding.tvBadgeMessages.setVisibility(View.VISIBLE);
+        }
+    }
+
+    // Afficher le QR Code de la mission
+    private void showQrDialog(MissionEntity mission) {
+
+        String contenu = mission.getId();
+
+        if (contenu == null || contenu.isEmpty()) {
+
+            Toast.makeText(
+                    this,
+                    "Mission sans identifiant",
+                    Toast.LENGTH_SHORT
+            ).show();
+
+            return;
+        }
+
+        try {
+
+            Bitmap bitmap = new BarcodeEncoder().encodeBitmap(
+                    contenu,
+                    BarcodeFormat.QR_CODE,
+                    600,
+                    600
+            );
+
+            ImageView imageView = new ImageView(this);
+
+            imageView.setImageBitmap(bitmap);
+            imageView.setAdjustViewBounds(true);
+            imageView.setPadding(40, 40, 40, 40);
+
+            new AlertDialog.Builder(this)
+                    .setTitle("QR Code : " + mission.getTitle())
+                    .setView(imageView)
+                    .setPositiveButton(
+                            "Fermer",
+                            (dialog, which) -> dialog.dismiss()
+                    )
+                    .show();
+
+        } catch (Exception e) {
+
+            Toast.makeText(
+                    this,
+                    "Erreur lors de la génération du QR Code",
+                    Toast.LENGTH_SHORT
+            ).show();
+        }
+    }
+
+    // Créer une nouvelle mission
     private void showAddMissionDialog() {
+
         LinearLayout layout = new LinearLayout(this);
+
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(50, 40, 50, 10);
 
-        final EditText inputTitle = new EditText(this);
+        EditText inputTitle = new EditText(this);
         inputTitle.setHint("Titre de la mission");
         layout.addView(inputTitle);
 
-        final EditText inputDesc = new EditText(this);
+        EditText inputDesc = new EditText(this);
         inputDesc.setHint("Description de la mission");
         layout.addView(inputDesc);
+
+        EditText inputLocation = new EditText(this);
+        inputLocation.setHint(
+                "Lieu ou lien carte (ex : 12 rue de la Paix, Angers)"
+        );
+        layout.addView(inputLocation);
+
+        EditText inputMaxVolunteers = new EditText(this);
+        inputMaxVolunteers.setHint("Nombre maximum de bénévoles");
+        inputMaxVolunteers.setInputType(InputType.TYPE_CLASS_NUMBER);
+        layout.addView(inputMaxVolunteers);
+
+        Calendar expirationCalendar = Calendar.getInstance();
+
+        final boolean[] dateChoisie = {false};
+        final boolean[] heureChoisie = {false};
+
+        TextView tvExpirationDate = new TextView(this);
+        tvExpirationDate.setText("Date d'expiration : non choisie");
+        tvExpirationDate.setPadding(0, 20, 0, 10);
+        layout.addView(tvExpirationDate);
+
+        TextView tvExpirationTime = new TextView(this);
+        tvExpirationTime.setText("Heure d'expiration : non choisie");
+        tvExpirationTime.setPadding(0, 10, 0, 10);
+        layout.addView(tvExpirationTime);
+
+        android.widget.Button btnChooseDate =
+                new android.widget.Button(this);
+
+        btnChooseDate.setText("Choisir la date");
+        layout.addView(btnChooseDate);
+
+        btnChooseDate.setOnClickListener(v -> {
+
+            Calendar calendar = Calendar.getInstance();
+
+            DatePickerDialog datePicker = new DatePickerDialog(
+                    this,
+                    (view, year, month, dayOfMonth) -> {
+
+                        expirationCalendar.set(Calendar.YEAR, year);
+                        expirationCalendar.set(Calendar.MONTH, month);
+                        expirationCalendar.set(
+                                Calendar.DAY_OF_MONTH,
+                                dayOfMonth
+                        );
+
+                        dateChoisie[0] = true;
+
+                        tvExpirationDate.setText(
+                                "Date d'expiration : " +
+                                        String.format(
+                                                Locale.FRANCE,
+                                                "%02d/%02d/%04d",
+                                                dayOfMonth,
+                                                month + 1,
+                                                year
+                                        )
+                        );
+                    },
+                    calendar.get(Calendar.YEAR),
+                    calendar.get(Calendar.MONTH),
+                    calendar.get(Calendar.DAY_OF_MONTH)
+            );
+
+            datePicker.show();
+        });
+
+        android.widget.Button btnChooseTime =
+                new android.widget.Button(this);
+
+        btnChooseTime.setText("Choisir l'heure");
+        layout.addView(btnChooseTime);
+
+        btnChooseTime.setOnClickListener(v -> {
+
+            Calendar calendar = Calendar.getInstance();
+
+            TimePickerDialog timePicker = new TimePickerDialog(
+                    this,
+                    (view, hourOfDay, minute) -> {
+
+                        expirationCalendar.set(
+                                Calendar.HOUR_OF_DAY,
+                                hourOfDay
+                        );
+
+                        expirationCalendar.set(Calendar.MINUTE, minute);
+                        expirationCalendar.set(Calendar.SECOND, 0);
+                        expirationCalendar.set(Calendar.MILLISECOND, 0);
+
+                        heureChoisie[0] = true;
+
+                        tvExpirationTime.setText(
+                                "Heure d'expiration : " +
+                                        String.format(
+                                                Locale.FRANCE,
+                                                "%02d:%02d",
+                                                hourOfDay,
+                                                minute
+                                        )
+                        );
+                    },
+                    calendar.get(Calendar.HOUR_OF_DAY),
+                    calendar.get(Calendar.MINUTE),
+                    true
+            );
+
+            timePicker.show();
+        });
 
         new AlertDialog.Builder(this)
                 .setTitle("Créer une nouvelle mission")
                 .setView(layout)
                 .setPositiveButton("Créer", (dialog, which) -> {
-                    String title = inputTitle.getText().toString().trim();
-                    String description = inputDesc.getText().toString().trim();
 
-                    if (!title.isEmpty() && FirebaseAuth.getInstance().getCurrentUser() != null) {
-                        String currentUserId = FirebaseAuth.getInstance().getCurrentUser().getUid();
-                        String missionId = UUID.randomUUID().toString();
+                    String title = inputTitle.getText()
+                            .toString().trim();
 
-                        // Création de l'entité Room liée au créateur
-                        MissionEntity newMission = new MissionEntity(
-                                missionId,
-                                title,
-                                description,
-                                "PENDING",       // Statut par défaut
-                                currentUserId,   // Assigné / Créé par l'utilisateur connecté
-                                false            // isSynced
-                        );
+                    String description = inputDesc.getText()
+                            .toString().trim();
 
-                        missionModel.insert(newMission);
-                        Toast.makeText(this, "Mission créée avec succès !", Toast.LENGTH_SHORT).show();
-                    } else {
-                        Toast.makeText(this, "Le titre ne peut pas être vide", Toast.LENGTH_SHORT).show();
+                    String location = inputLocation.getText()
+                            .toString().trim();
+
+                    String maxText = inputMaxVolunteers.getText()
+                            .toString().trim();
+
+                    if (title.isEmpty()) {
+
+                        Toast.makeText(
+                                this,
+                                "Le titre ne peut pas être vide",
+                                Toast.LENGTH_SHORT
+                        ).show();
+
+                        return;
                     }
+
+                    int maxVolunteers;
+
+                    try {
+                        maxVolunteers = Integer.parseInt(maxText);
+                    } catch (NumberFormatException e) {
+                        maxVolunteers = 0;
+                    }
+
+                    if (maxVolunteers <= 0) {
+
+                        Toast.makeText(
+                                this,
+                                "Indique un nombre de bénévoles supérieur à zéro",
+                                Toast.LENGTH_SHORT
+                        ).show();
+
+                        return;
+                    }
+
+                    if (!dateChoisie[0] || !heureChoisie[0]) {
+
+                        Toast.makeText(
+                                this,
+                                "Choisis la date et l'heure d'expiration",
+                                Toast.LENGTH_SHORT
+                        ).show();
+
+                        return;
+                    }
+
+                    long expirationAt =
+                            expirationCalendar.getTimeInMillis();
+
+                    if (expirationAt <= System.currentTimeMillis()) {
+
+                        Toast.makeText(
+                                this,
+                                "La date d'expiration doit être dans le futur",
+                                Toast.LENGTH_SHORT
+                        ).show();
+
+                        return;
+                    }
+
+                    if (FirebaseAuth.getInstance().getCurrentUser() == null) {
+
+                        Toast.makeText(
+                                this,
+                                "Utilisateur non connecté",
+                                Toast.LENGTH_SHORT
+                        ).show();
+
+                        return;
+                    }
+
+                    String currentUserId = FirebaseAuth.getInstance()
+                            .getCurrentUser()
+                            .getUid();
+
+                    SharedPreferences prefs = getSharedPreferences(
+                            "UserPrefs",
+                            Context.MODE_PRIVATE
+                    );
+
+                    String firstName = prefs.getString(
+                            "USER_FIRSTNAME",
+                            ""
+                    );
+
+                    String lastName = prefs.getString(
+                            "USER_LASTNAME",
+                            ""
+                    );
+
+                    String createdByName =
+                            (firstName + " " + lastName).trim();
+
+                    String missionId = UUID.randomUUID().toString();
+
+                    MissionEntity newMission = new MissionEntity(
+                            missionId,
+                            title,
+                            description,
+                            "En cours",
+                            "",
+                            currentUserId,
+                            createdByName,
+                            maxVolunteers,
+                            expirationAt,
+                            false
+                    );
+
+                    newMission.setLocation(location);
+
+                    missionModel.insert(newMission);
+
+                    Toast.makeText(
+                            this,
+                            "Mission créée avec succès !",
+                            Toast.LENGTH_SHORT
+                    ).show();
                 })
                 .setNegativeButton("Annuler", null)
                 .show();
     }
 
-    // 10. Méthode pour déclencher l'ouverture de la caméra et le scan du QR Code
-    private void startQrScan() {
-        ScanOptions options = new ScanOptions();
-        options.setPrompt("Scannez le QR Code de validation de la mission");
-        options.setBeepEnabled(true);
-        options.setOrientationLocked(true);
-
-        barcodeLauncher.launch(options);
-    }
-
-    // 11. Mise à jour de la courbe d'évolution
+    // Mettre à jour le graphique des missions
     private void updateLineChart(List<MissionEntity> missions) {
-        ArrayList<com.github.mikephil.charting.data.Entry> entries = new ArrayList<>();
 
-        int completedCountSoFar = 0;
-        for (int i = 0; i < missions.size(); i++) {
-            if ("COMPLETED".equals(missions.get(i).getStatus())) {
-                completedCountSoFar++;
+        int faites = 0;
+
+        for (MissionEntity mission : missions) {
+
+            if ("COMPLETED".equalsIgnoreCase(mission.getStatus())) {
+                faites++;
             }
-            entries.add(new com.github.mikephil.charting.data.Entry(i + 1, completedCountSoFar));
         }
 
-        if (entries.isEmpty()) {
-            entries.add(new com.github.mikephil.charting.data.Entry(0, 0));
-        }
-
-        com.github.mikephil.charting.data.LineDataSet dataSet = new com.github.mikephil.charting.data.LineDataSet(entries, "Évolution des missions complétées");
-
-        dataSet.setColor(android.graphics.Color.parseColor("#4CAF50"));
-        dataSet.setCircleColor(android.graphics.Color.parseColor("#4CAF50"));
-        dataSet.setLineWidth(2.5f);
-        dataSet.setCircleRadius(5f);
-        dataSet.setDrawValues(true);
-        dataSet.setValueTextColor(android.graphics.Color.DKGRAY);
-
-        com.github.mikephil.charting.data.LineData lineData = new com.github.mikephil.charting.data.LineData(dataSet);
-
-        binding.lineChartMissions.setData(lineData);
-        binding.lineChartMissions.getDescription().setEnabled(false);
-        binding.lineChartMissions.getXAxis().setGranularity(1f);
-        binding.lineChartMissions.getAxisRight().setEnabled(false);
-        binding.lineChartMissions.animateX(1000);
-        binding.lineChartMissions.invalidate();
+        GraphiqueHelper.afficher(
+                binding.pieChartMissions,
+                faites,
+                missions.size() - faites
+        );
     }
 }

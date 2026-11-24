@@ -1,6 +1,6 @@
+
 package fr.esaip.gkplanning;
 
-import android.app.DatePickerDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -9,6 +9,7 @@ import android.widget.Button;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -16,6 +17,18 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.firestore.FirebaseFirestore;
+import com.journeyapps.barcodescanner.ScanContract;
+import com.journeyapps.barcodescanner.ScanOptions;
+
+import com.google.android.material.datepicker.MaterialDatePicker;
+import com.google.android.material.datepicker.CalendarConstraints;
+import com.google.android.material.datepicker.DateValidatorPointForward;
+
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.TimeZone;
+import androidx.core.util.Pair;
 
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -23,141 +36,409 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import fr.esaip.gkplanning.ChatActivity;
-import fr.esaip.gkplanning.R;
 import fr.esaip.gkplanning.adapter.MissionAdapter;
+import fr.esaip.gkplanning.authentification.LoginActivity;
+import fr.esaip.gkplanning.data.ParticipationRepository;
 import fr.esaip.gkplanning.data.local.MissionEntity;
 import fr.esaip.gkplanning.model.MissionModel;
 
 public class BenevoleActivity extends AppCompatActivity {
 
-    private TextView tvBenevoleName, tvBenevoleCity;
-    private Button btnDisponibilite, btnBenevoleChat;
+    private TextView tvBenevoleName, tvBenevolePrenom, tvBenevoleCity;
+    private Button btnIndisponibilite, btnBenevoleChat, btnLogout;
     private RecyclerView rvBenevoleTasks, rvBenevoleCompletedTasks;
 
     private MissionModel missionModel;
     private MissionAdapter upcomingAdapter, completedAdapter;
 
+    private ParticipationRepository participationRepository;
+
+    private MissionEntity missionEnCoursDeScan;
+
+    private final ActivityResultLauncher<ScanOptions> barcodeLauncher =
+            registerForActivityResult(new ScanContract(), result -> {
+                if (result.getContents() == null) {
+                    Toast.makeText(this, "Scan annulé", Toast.LENGTH_SHORT).show();
+                } else if (missionEnCoursDeScan != null
+                        && result.getContents().equals(missionEnCoursDeScan.getId())) {
+                    missionModel.updateStatus(missionEnCoursDeScan.getId(), "COMPLETED");
+                    Toast.makeText(this, "Mission validée avec succès !", Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(this, "Ce QR Code ne correspond pas à cette mission", Toast.LENGTH_LONG).show();
+                }
+                missionEnCoursDeScan = null;
+            });
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        if (FirebaseAuth.getInstance().getCurrentUser() == null) {
+            goToLogin();
+            return;
+        }
+
+        String role = getSharedPreferences("UserPrefs", MODE_PRIVATE)
+                .getString("USER_ROLE", "benevole");
+
+        if ("chef".equalsIgnoreCase(role)) {
+            startActivity(new Intent(this, MainActivity.class));
+            finish();
+            return;
+        }
+
         setContentView(R.layout.activity_benevole);
 
-        // 1. Liaison des vues
         tvBenevoleName = findViewById(R.id.tvBenevoleName);
+        tvBenevolePrenom = findViewById(R.id.tvBenevolePrenom);
         tvBenevoleCity = findViewById(R.id.tvBenevoleCity);
-        btnDisponibilite = findViewById(R.id.btnDisponibilite);
+        btnIndisponibilite = findViewById(R.id.btnIndisponibilite);
         btnBenevoleChat = findViewById(R.id.btnBenevoleChat);
+        btnLogout = findViewById(R.id.btnLogout);
         rvBenevoleTasks = findViewById(R.id.rvBenevoleTasks);
         rvBenevoleCompletedTasks = findViewById(R.id.rvBenevoleCompletedTasks);
 
-        // 2. Chargement des informations du profil bénévole depuis SharedPreferences
         loadBenevoleProfileInfo();
 
-        // 3. Configuration des listes (RecyclerViews)
-        upcomingAdapter = new MissionAdapter();
+        participationRepository = new ParticipationRepository();
+
+        upcomingAdapter = new MissionAdapter(false);
+        upcomingAdapter.setOnMissionActionListener(new MissionAdapter.OnMissionActionListener() {
+
+            @Override
+            public void onChoiceChanged(MissionEntity mission, boolean checked) {
+
+                SharedPreferences prefs = getSharedPreferences(
+                        "UserPrefs",
+                        Context.MODE_PRIVATE
+                );
+
+                String firstName = prefs.getString("USER_FIRSTNAME", "Bénévole");
+                String lastName = prefs.getString("USER_LASTNAME", "");
+
+                String benevoleName = (firstName + " " + lastName).trim();
+
+                if (checked) {
+
+                    participationRepository.participer(
+                            mission.getId(),
+                            benevoleName
+                    ).addOnSuccessListener(unused -> {
+
+                        Toast.makeText(
+                                BenevoleActivity.this,
+                                "Participation enregistrée !",
+                                Toast.LENGTH_SHORT
+                        ).show();
+
+                    }).addOnFailureListener(e -> {
+
+                        upcomingAdapter.setParticipationState(
+                                mission.getId(),
+                                false
+                        );
+
+                        Toast.makeText(
+                                BenevoleActivity.this,
+                                "Impossible de participer : " + e.getMessage(),
+                                Toast.LENGTH_LONG
+                        ).show();
+
+                    });
+
+                } else {
+
+                    participationRepository.annulerParticipation(
+                            mission.getId()
+                    ).addOnSuccessListener(unused -> {
+
+                        Toast.makeText(
+                                BenevoleActivity.this,
+                                "Participation annulée",
+                                Toast.LENGTH_SHORT
+                        ).show();
+
+                    }).addOnFailureListener(e -> {
+
+                        upcomingAdapter.setParticipationState(
+                                mission.getId(),
+                                true
+                        );
+
+                        Toast.makeText(
+                                BenevoleActivity.this,
+                                "Impossible d'annuler : " + e.getMessage(),
+                                Toast.LENGTH_LONG
+                        ).show();
+
+                    });
+                }
+            }
+
+            @Override
+            public void onScanClicked(MissionEntity mission) {
+                missionEnCoursDeScan = mission;
+                startQrScan();
+            }
+
+            @Override
+            public void onCancelParticipation(MissionEntity mission) {
+
+                participationRepository.annulerParticipation(
+                        mission.getId()
+                ).addOnSuccessListener(unused -> {
+
+                    upcomingAdapter.setParticipationState(
+                            mission.getId(),
+                            false
+                    );
+
+                    Toast.makeText(
+                            BenevoleActivity.this,
+                            "Participation annulée",
+                            Toast.LENGTH_SHORT
+                    ).show();
+
+                }).addOnFailureListener(e -> {
+
+                    Toast.makeText(
+                            BenevoleActivity.this,
+                            "Erreur : " + e.getMessage(),
+                            Toast.LENGTH_LONG
+                    ).show();
+
+                });
+            }
+
+            @Override
+            public void onDeleteMission(MissionEntity mission) {
+                // La suppression globale est réservée au chef.
+            }
+        });
+
         rvBenevoleTasks.setLayoutManager(new LinearLayoutManager(this));
         rvBenevoleTasks.setAdapter(upcomingAdapter);
 
-        completedAdapter = new MissionAdapter();
+        completedAdapter = new MissionAdapter(true);
         rvBenevoleCompletedTasks.setLayoutManager(new LinearLayoutManager(this));
         rvBenevoleCompletedTasks.setAdapter(completedAdapter);
 
-        // 4. Liaison avec le ViewModel pour récupérer, filtrer et séparer les tâches
+        String userId = FirebaseAuth.getInstance().getCurrentUser().getUid();
+
         missionModel = new ViewModelProvider(this).get(MissionModel.class);
-        missionModel.getAllMissions().observe(this, missions -> {
+
+        missionModel.fetchMissionsFromServer(userId);
+
+        missionModel.getMissionsForUser(userId).observe(this, missions -> {
+
             if (missions != null) {
+
                 List<MissionEntity> upcomingList = new ArrayList<>();
                 List<MissionEntity> completedList = new ArrayList<>();
 
                 for (MissionEntity mission : missions) {
-                    if ("COMPLETED".equals(mission.getStatus())) {
+
+                    if ("COMPLETED".equalsIgnoreCase(mission.getStatus())) {
                         completedList.add(mission);
                     } else {
-                        upcomingList.add(mission); // PENDING ou autres statuts
+                        upcomingList.add(mission);
                     }
                 }
 
-                // Alimentation des deux adaptateurs distincts
                 upcomingAdapter.setMissions(upcomingList);
                 completedAdapter.setMissions(completedList);
             }
         });
 
-        // 5. Action du bouton Disponibilité (Ouvre le sélecteur de date)
-        btnDisponibilite.setOnClickListener(v -> showAvailabilityDialog());
+        // Écouter les participations du bénévole connecté
+        participationRepository.ecouterMesParticipations().observe(this, participations -> {
 
-        // 6. Action du bouton Messagerie (Ouvre le Chat)
-        btnBenevoleChat.setOnClickListener(v -> {
-            Intent intent = new Intent(BenevoleActivity.this, ChatActivity.class);
-            startActivity(intent);
+            if (participations != null && upcomingAdapter != null) {
+                upcomingAdapter.setParticipations(participations);
+            }
         });
+
+        missionModel.getSyncError().observe(this, message ->
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show());
+
+        btnIndisponibilite.setOnClickListener(v -> showAvailabilityDialog());
+
+        btnBenevoleChat.setOnClickListener(v ->
+                startActivity(new Intent(BenevoleActivity.this, ChatActivity.class)));
+
+        if (btnLogout != null) {
+            btnLogout.setOnClickListener(v -> {
+                FirebaseAuth.getInstance().signOut();
+                getSharedPreferences("UserPrefs", MODE_PRIVATE).edit().clear().apply();
+                goToLogin();
+            });
+        }
+    }
+
+    private void startQrScan() {
+        ScanOptions options = new ScanOptions();
+        options.setPrompt("Scannez le QR Code de la mission pour la valider");
+        options.setBeepEnabled(true);
+        options.setOrientationLocked(true);
+        barcodeLauncher.launch(options);
+    }
+
+    private void goToLogin() {
+        Intent i = new Intent(this, LoginActivity.class);
+        i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(i);
+        finish();
     }
 
     private void loadBenevoleProfileInfo() {
         SharedPreferences prefs = getSharedPreferences("UserPrefs", Context.MODE_PRIVATE);
+
         String firstName = prefs.getString("USER_FIRSTNAME", "Bénévole");
         String lastName = prefs.getString("USER_LASTNAME", "");
         String city = prefs.getString("USER_CITY", "Ville non renseignée");
 
-        tvBenevoleName.setText("Nom : " + lastName + " " + firstName);
+        if (tvBenevolePrenom != null) {
+            tvBenevoleName.setText("Nom : " + lastName);
+            tvBenevolePrenom.setText("Prénom : " + firstName);
+        } else {
+            tvBenevoleName.setText("Nom : " + lastName + " " + firstName);
+        }
+
         tvBenevoleCity.setText("Ville : " + city);
     }
 
-    /**
-     * Ouvre une boîte de dialogue avec un calendrier natif pour choisir sa disponibilité
-     */
     private void showAvailabilityDialog() {
-        final Calendar calendar = Calendar.getInstance();
-        int year = calendar.get(Calendar.YEAR);
-        int month = calendar.get(Calendar.MONTH);
-        int day = calendar.get(Calendar.DAY_OF_MONTH);
 
-        DatePickerDialog datePickerDialog = new DatePickerDialog(
-                this,
-                (view, selectedYear, selectedMonth, selectedDay) -> {
-                    // Format de la date (ex: 15/06/2026)
-                    String selectedDate = selectedDay + "/" + (selectedMonth + 1) + "/" + selectedYear;
-
-                    // Enregistrement dans Firestore
-                    saveAvailabilityToFirestore(selectedDate);
-                },
-                year, month, day
+        // Récupérer la date actuelle en UTC
+        Calendar calendar = Calendar.getInstance(
+                TimeZone.getTimeZone("UTC")
         );
 
-        datePickerDialog.setTitle("Sélectionnez votre date de disponibilité");
-        datePickerDialog.show();
+        calendar.set(Calendar.HOUR_OF_DAY, 0);
+        calendar.set(Calendar.MINUTE, 0);
+        calendar.set(Calendar.SECOND, 0);
+        calendar.set(Calendar.MILLISECOND, 0);
+
+        long today = calendar.getTimeInMillis();
+
+        CalendarConstraints constraints =
+                new CalendarConstraints.Builder()
+                        .setValidator(
+                                DateValidatorPointForward.from(today)
+                        )
+                        .build();
+
+        MaterialDatePicker.Builder<Pair<Long, Long>> builder =
+                MaterialDatePicker.Builder.dateRangePicker();
+
+        builder.setTitleText("Sélectionnez votre période d'indisponibilité");
+
+        builder.setCalendarConstraints(constraints);
+
+        MaterialDatePicker<Pair<Long, Long>> datePicker =
+                builder.build();
+
+        // Récupérer les deux dates sélectionnées
+        datePicker.addOnPositiveButtonClickListener(selection -> {
+
+            if (selection.first != null && selection.second != null) {
+
+                SimpleDateFormat format =
+                        new SimpleDateFormat("dd/MM/yyyy", Locale.FRANCE);
+
+                format.setTimeZone(TimeZone.getTimeZone("UTC"));
+
+                String dateDebut = format.format(
+                        new Date(selection.first)
+                );
+
+                String dateFin = format.format(
+                        new Date(selection.second)
+                );
+
+                saveAvailabilityToFirestore(dateDebut, dateFin);
+            }
+        });
+
+        datePicker.show(
+                getSupportFragmentManager(),
+                "AVAILABILITY_DATE_RANGE"
+        );
     }
 
-    /**
-     * Enregistre la disponibilité sélectionnée dans la collection Firestore "availabilities"
-     */
-    private void saveAvailabilityToFirestore(String date) {
+    private void saveAvailabilityToFirestore(
+            String dateDebut,
+            String dateFin) {
+
         if (FirebaseAuth.getInstance().getCurrentUser() == null) {
-            Toast.makeText(this, "Utilisateur non connecté", Toast.LENGTH_SHORT).show();
+            Toast.makeText(
+                    this,
+                    "Utilisateur non connecté",
+                    Toast.LENGTH_SHORT
+            ).show();
             return;
         }
 
-        String userId = FirebaseAuth.getInstance().getCurrentUser().getUid();
+        String userId = FirebaseAuth.getInstance()
+                .getCurrentUser().getUid();
 
-        SharedPreferences prefs = getSharedPreferences("UserPrefs", Context.MODE_PRIVATE);
+        SharedPreferences prefs = getSharedPreferences(
+                "UserPrefs",
+                Context.MODE_PRIVATE
+        );
+
         String firstName = prefs.getString("USER_FIRSTNAME", "Bénévole");
         String lastName = prefs.getString("USER_LASTNAME", "");
+
         String benevoleName = firstName + " " + lastName;
 
+        // Préparer les données Firestore
         Map<String, Object> availabilityData = new HashMap<>();
+
         availabilityData.put("userId", userId);
         availabilityData.put("benevoleName", benevoleName);
-        availabilityData.put("date", date);
+
+        availabilityData.put("dateDebut", dateDebut);
+        availabilityData.put("dateFin", dateFin);
+
+        // Conserver le champ date pour compatibilité avec l'ancien code
+        availabilityData.put("date", dateDebut);
+
         availabilityData.put("timestamp", System.currentTimeMillis());
 
-        FirebaseFirestore.getInstance().collection("availabilities")
+        // Enregistrer dans Firebase
+        FirebaseFirestore.getInstance()
+                .collection("availabilities")
                 .add(availabilityData)
-                .addOnSuccessListener(documentReference ->
-                        Toast.makeText(this, "Disponibilité enregistrée pour le " + date, Toast.LENGTH_LONG).show()
-                )
-                .addOnFailureListener(e ->
-                        Toast.makeText(this, "Erreur d'enregistrement : " + e.getMessage(), Toast.LENGTH_LONG).show()
-                );
+
+                .addOnSuccessListener(documentReference -> {
+
+                    Toast.makeText(
+                            this,
+                            "Indisponibilité enregistrée du "
+                                    + dateDebut + " au " + dateFin,
+                            Toast.LENGTH_LONG
+                    ).show();
+
+                })
+
+                .addOnFailureListener(e -> {
+
+                    Toast.makeText(
+                            this,
+                            "Erreur d'enregistrement : " + e.getMessage(),
+                            Toast.LENGTH_LONG
+                    ).show();
+
+                });
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+
+        if (participationRepository != null) {
+            participationRepository.stopEcouterMesParticipations();
+        }
     }
 }

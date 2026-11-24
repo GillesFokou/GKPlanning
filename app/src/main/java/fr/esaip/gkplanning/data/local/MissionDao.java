@@ -1,3 +1,4 @@
+
 package fr.esaip.gkplanning.data.local;
 
 import androidx.lifecycle.LiveData;
@@ -26,9 +27,15 @@ public interface MissionDao {
     @Query("SELECT COUNT(*) FROM missions WHERE status = 'PENDING'")
     LiveData<Integer> getPendingCount();
 
-    @Query("SELECT * FROM missions WHERE isSynced = 0")
-    List<MissionEntity> getUnsyncedMissions();
+    @Query("SELECT * FROM missions WHERE status = 'PENDING' AND expirationAt > :now")
+    LiveData<List<MissionEntity>> getActiveMissions(long now);
+
+    @Query("SELECT * FROM missions WHERE expirationAt <= :now")
+    LiveData<List<MissionEntity>> getExpiredMissions(long now);
 
     @Query("UPDATE missions SET status = :newStatus WHERE id = :missionId")
     void updateMissionStatus(String missionId, String newStatus);
+
+    @Query("DELETE FROM missions WHERE id = :missionId")
+    void deleteMission(String missionId);
 }

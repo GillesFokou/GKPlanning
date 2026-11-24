@@ -1,3 +1,4 @@
+
 package fr.esaip.gkplanning.model;
 
 import android.app.Application;
@@ -8,7 +9,7 @@ import androidx.lifecycle.LiveData;
 
 import java.util.List;
 
-import fr.esaip.gkplanning.data.MissionRepository; // Correspond à votre package data
+import fr.esaip.gkplanning.data.MissionRepository;
 import fr.esaip.gkplanning.data.local.MissionEntity;
 
 public class MissionModel extends AndroidViewModel {
@@ -21,17 +22,23 @@ public class MissionModel extends AndroidViewModel {
     public MissionModel(@NonNull Application application) {
         super(application);
 
-        // Initialisation du Repository
         missionRepository = new MissionRepository(application);
+
         allMissions = missionRepository.getAllMissions();
         completedCount = missionRepository.getCompletedCount();
         pendingCount = missionRepository.getPendingCount();
     }
 
-    // --- ACCÈS AUX DONNÉES POUR L'UI ---
-
     public LiveData<List<MissionEntity>> getAllMissions() {
         return allMissions;
+    }
+
+    public LiveData<List<MissionEntity>> getMissionsForUser(String userId) {
+        return missionRepository.getMissionsForUser(userId);
+    }
+
+    public LiveData<List<MissionEntity>> getActiveMissions(long now) {
+        return missionRepository.getActiveMissions(now);
     }
 
     public LiveData<Integer> getCompletedCount() {
@@ -42,17 +49,37 @@ public class MissionModel extends AndroidViewModel {
         return pendingCount;
     }
 
+    public LiveData<String> getSyncError() {
+        return missionRepository.getSyncError();
+    }
+
     public void insert(MissionEntity mission) {
         missionRepository.insert(mission);
     }
 
-    // Fait le lien avec la méthode updateStatus de votre Repository
     public void updateStatus(String missionId, String newStatus) {
         missionRepository.updateStatus(missionId, newStatus);
     }
 
-    // Optionnel : si vous souhaitez forcer la synchronisation serveur depuis l'UI
+    public void deleteMission(String missionId) {
+        missionRepository.deleteMission(missionId);
+    }
+
     public void fetchMissionsFromServer(String userId) {
         missionRepository.fetchMissionsFromServer(userId);
+    }
+
+    public void listenAllMissions() {
+        missionRepository.listenAllMissions();
+    }
+
+    public void stopListening() {
+        missionRepository.stopListening();
+    }
+
+    @Override
+    protected void onCleared() {
+        super.onCleared();
+        missionRepository.stopListening();
     }
 }

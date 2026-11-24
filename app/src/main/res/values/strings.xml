@@ -1,8 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Nom officiel de l'application -->
     <string name="app_name">GKPlanning</string>
 
-    <!-- Écran de connexion (Firebase Auth) -->
     <string name="prompt_email">Adresse email</string>
     <string name="prompt_password">Mot de passe</string>
     <string name="action_sign_in">Se connecter</string>
@@ -10,13 +9,22 @@
     <string name="auth_failed">Échec de l\'authentification</string>
     <string name="auth_success">Connexion réussie</string>
 
-    <!-- Tableau de bord et Gestion des Missions -->
     <string name="title_dashboard">Tableau de bord - Staff &amp; Bénévoles</string>
     <string name="nav_missions">Mes Missions</string>
     <string name="nav_stats">Statistiques</string>
     <string name="empty_missions">Aucune mission pour le moment</string>
 
-    <!-- Messages d'information -->
     <string name="sync_success">Synchronisation réussie avec le serveur</string>
     <string name="sync_error">Mode hors-ligne : utilisation de la base locale Room</string>
+
+    <string name="mission_number_default">1</string>
+    <string name="mission_title_hint">Titre de la mission</string>
+    <string name="mission_status_todo">À faire</string>
+    <string name="mission_description_hint">Description détaillée de la mission…</string>
+    <string name="accessibility_view_on_map">Voir sur la carte</string>
+    <string name="action_see">Voir</string>
+    <string name="action_scan">Scan</string>
+    <string name="action_qr">QR</string>
+    <string name="action_cancel_participation">Annuler ma participation</string>
+    <string name="action_delete_mission">Supprimer la mission</string>
 </resources>
