@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.view.View;
 import android.widget.EditText;
@@ -36,8 +38,10 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 import fr.esaip.gkplanning.adapter.AvailabilityAdapter;
@@ -57,6 +61,21 @@ public class MainActivity extends AppCompatActivity {
 
     private ListenerRegistration availabilitiesListener;
     private ListenerRegistration messagesListener;
+
+    // Dernière liste de missions reçue, et missions qui existent sur le serveur
+    private List<MissionEntity> lastMissions = new ArrayList<>();
+    private Set<String> serverIds = null;
+    private ListenerRegistration serverMissionsListener;
+
+    // Rafraîchissement régulier : une mission expirée disparaît d'elle-même
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable ticker = new Runnable() {
+        @Override
+        public void run() {
+            refreshMissionList();
+            handler.postDelayed(this, 30000);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -131,22 +150,16 @@ public class MainActivity extends AppCompatActivity {
         missionModel.getAllMissions().observe(this, missions -> {
 
             if (missions != null) {
-
-                List<MissionEntity> enCours = new ArrayList<>();
-
-                for (MissionEntity mission : missions) {
-
-                    // Mission terminée : retirée de la liste du tableau de bord.
-                    // Elle reste en base : le camembert compte toutes les missions faites
-                    if (!"COMPLETED".equalsIgnoreCase(mission.getStatus())) {
-                        enCours.add(mission);
-                    }
-                }
-
-                missionAdapter.setMissions(enCours);
-                updateLineChart(missions);
+                lastMissions = missions;
+                refreshMissionList();
             }
         });
+
+        // Les missions supprimées sur le serveur ne doivent plus s'afficher
+        listenServerMissionIds();
+
+        // Vérifier toutes les 30 secondes si une mission est arrivée à expiration
+        handler.postDelayed(ticker, 30000);
 
         missionModel.getSyncError().observe(this, message -> {
 
@@ -204,6 +217,12 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+
+        handler.removeCallbacks(ticker);
+
+        if (serverMissionsListener != null) {
+            serverMissionsListener.remove();
+        }
 
         if (availabilitiesListener != null) {
             availabilitiesListener.remove();
@@ -313,45 +332,63 @@ public class MainActivity extends AppCompatActivity {
                 });
     }
 
-    // Compter les messages non lus reçus par le chef
-    private void listenUnreadMessages() {
+    // Écoute les identifiants des missions qui existent vraiment sur le serveur
+    private void listenServerMissionIds() {
 
-        if (FirebaseAuth.getInstance().getCurrentUser() == null) {
-            return;
-        }
-
-        String uid = FirebaseAuth.getInstance()
-                .getCurrentUser()
-                .getUid();
-
-        messagesListener = FirebaseFirestore.getInstance()
-                .collection("messages")
-                .whereEqualTo("receiverId", uid)
-                .whereEqualTo("read", false)
+        serverMissionsListener = FirebaseFirestore.getInstance()
+                .collection("missions")
                 .addSnapshotListener((value, error) -> {
 
                     if (error != null || value == null) {
                         return;
                     }
 
-                    updateMessageBadge(value.size());
+                    Set<String> ids = new HashSet<>();
+
+                    for (DocumentSnapshot doc : value.getDocuments()) {
+                        ids.add(doc.getId());
+                    }
+
+                    serverIds = ids;
+                    refreshMissionList();
                 });
     }
 
-    private void updateMessageBadge(int count) {
+    // Liste du tableau de bord : ni terminées, ni expirées, ni supprimées.
+    // Le camembert compte les missions faites (même retirées de la liste).
+    private void refreshMissionList() {
 
-        if (count <= 0) {
+        long maintenant = System.currentTimeMillis();
 
-            binding.tvBadgeMessages.setVisibility(View.GONE);
+        List<MissionEntity> enCours = new ArrayList<>();
+        List<MissionEntity> pourLeGraphique = new ArrayList<>();
 
-        } else {
+        for (MissionEntity mission : lastMissions) {
 
-            binding.tvBadgeMessages.setText(
-                    count > 99 ? "99+" : String.valueOf(count)
-            );
+            // Mission supprimée sur le serveur : on l'ignore
+            if (serverIds != null && !serverIds.contains(mission.getId())) {
+                continue;
+            }
 
-            binding.tvBadgeMessages.setVisibility(View.VISIBLE);
+            boolean terminee = "COMPLETED".equalsIgnoreCase(mission.getStatus());
+            boolean expiree = mission.getExpirationAt() <= maintenant;
+
+            if (!terminee && !expiree) {
+                enCours.add(mission);
+            }
+
+            if (terminee || !expiree) {
+                pourLeGraphique.add(mission);
+            }
         }
+
+        missionAdapter.setMissions(enCours);
+        updateLineChart(pourLeGraphique);
+    }
+
+    // Pastille : messages privés non lus + messages du salon général
+    private void listenUnreadMessages() {
+        messagesListener = UnreadBadgeHelper.listen(binding.tvBadgeMessages);
     }
 
     // Demander confirmation avant de supprimer une mission
@@ -683,6 +720,8 @@ public class MainActivity extends AppCompatActivity {
 
                     String missionId = UUID.randomUUID().toString();
 
+                    // Le statut doit être "PENDING" : les règles Firestore
+                    // n'autorisent la participation que sur une mission PENDING
                     MissionEntity newMission = new MissionEntity(
                             missionId,
                             title,
@@ -710,6 +749,7 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
+    // Mettre à jour le graphique des missions
     private void updateLineChart(List<MissionEntity> missions) {
 
         int faites = 0;

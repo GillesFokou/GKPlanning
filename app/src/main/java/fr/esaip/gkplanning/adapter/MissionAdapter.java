@@ -2,7 +2,9 @@ package fr.esaip.gkplanning.adapter;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.net.Uri;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -48,6 +50,20 @@ public class MissionAdapter extends RecyclerView.Adapter<MissionAdapter.MissionV
 
     private Set<String> missionsChoisies = new HashSet<>();
 
+    // Choix faits par le bénévole, gardés tant que le serveur ne les a pas confirmés
+    private final Set<String> choixLocaux = new HashSet<>();
+
+    // Choix : vert quand coché, gris sinon
+    private static final ColorStateList CHOIX_VERT = new ColorStateList(
+            new int[][]{
+                    new int[]{android.R.attr.state_checked},
+                    new int[]{}
+            },
+            new int[]{
+                    Color.parseColor("#2E7D32"),
+                    Color.parseColor("#9E9E9E")
+            });
+
     public MissionAdapter(boolean modeEffectuees) {
         this(modeEffectuees, false);
     }
@@ -63,11 +79,24 @@ public class MissionAdapter extends RecyclerView.Adapter<MissionAdapter.MissionV
 
     // Mettre à jour les participations depuis Firestore
     public void setParticipations(Set<String> participations) {
-        this.missionsChoisies = participations != null
+
+        Set<String> serveur = participations != null
                 ? new HashSet<>(participations)
                 : new HashSet<>();
 
+        // Ce que le serveur confirme n'a plus besoin d'être gardé en attente
+        choixLocaux.removeAll(serveur);
+
+        // Garder le choix coché tant que le serveur n'a pas répondu
+        this.missionsChoisies = new HashSet<>(serveur);
+        this.missionsChoisies.addAll(choixLocaux);
+
         notifyDataSetChanged();
+    }
+
+    // La mission est-elle choisie par le bénévole ?
+    public boolean isChoisie(String missionId) {
+        return missionId != null && missionsChoisies.contains(missionId);
     }
 
     // Modifier localement l'état d'une participation
@@ -77,6 +106,7 @@ public class MissionAdapter extends RecyclerView.Adapter<MissionAdapter.MissionV
             missionsChoisies.add(missionId);
         } else {
             missionsChoisies.remove(missionId);
+            choixLocaux.remove(missionId);
         }
 
         for (int i = 0; i < missionList.size(); i++) {
@@ -134,6 +164,8 @@ public class MissionAdapter extends RecyclerView.Adapter<MissionAdapter.MissionV
 
         // Choix
         holder.cbChoix.setOnCheckedChangeListener(null);
+        holder.cbChoix.setButtonTintList(CHOIX_VERT);
+        holder.cbChoix.setTextColor(CHOIX_VERT);
 
         if (chefMode) {
             holder.cbChoix.setVisibility(View.GONE);
@@ -151,6 +183,17 @@ public class MissionAdapter extends RecyclerView.Adapter<MissionAdapter.MissionV
                     missionsChoisies.contains(mission.getId()));
 
             holder.cbChoix.setOnCheckedChangeListener((btn, checked) -> {
+
+                // Garder le choix coché (ou le retirer) tout de suite,
+                // même si la liste est redessinée avant la réponse du serveur
+                if (checked) {
+                    missionsChoisies.add(mission.getId());
+                    choixLocaux.add(mission.getId());
+                } else {
+                    missionsChoisies.remove(mission.getId());
+                    choixLocaux.remove(mission.getId());
+                }
+
                 if (listener != null) {
                     listener.onChoiceChanged(mission, checked);
                 }

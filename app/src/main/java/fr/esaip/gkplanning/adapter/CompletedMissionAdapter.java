@@ -11,10 +11,8 @@ import androidx.recyclerview.widget.RecyclerView;
 import java.util.ArrayList;
 import java.util.List;
 
-import fr.esaip.gkplanning.local.LocalCompletedStore;
 import fr.esaip.gkplanning.R;
 
-// Tâches effectuées : seulement le nom de la mission
 public class CompletedMissionAdapter
         extends RecyclerView.Adapter<CompletedMissionAdapter.DoneViewHolder> {
 

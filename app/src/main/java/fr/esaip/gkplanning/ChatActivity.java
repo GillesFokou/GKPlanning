@@ -63,6 +63,11 @@ public class ChatActivity extends AppCompatActivity {
     private ListenerRegistration recipientsListener;
     private ListenerRegistration unreadListener;
 
+    // Messages du salon général reçus des autres (leurs dates)
+    private final List<Long> globalTimes = new ArrayList<>();
+    private int globalUnread = 0;
+    private ListenerRegistration globalUnreadListener;
+
     private String currentUserId;
     private String currentUserName;
     private String selectedReceiverId;
@@ -146,6 +151,7 @@ public class ChatActivity extends AppCompatActivity {
 
         loadRecipients();
         listenUnreadBySender();
+        listenGlobalUnread();
 
         btnSendMessage.setOnClickListener(v -> {
             String text = etMessageInput.getText().toString().trim();
@@ -261,7 +267,15 @@ public class ChatActivity extends AppCompatActivity {
         for (UserProfile p : recipients) {
 
             if (GLOBAL_ID.equals(p.uid)) {
-                recipientNames.add("Tout le monde (discussion générale)");
+
+                String labelGlobal = "Tout le monde (discussion générale)";
+
+                // Bulle : nouveaux messages dans le salon général
+                if (globalUnread > 0 && !GLOBAL_ID.equals(selectedReceiverId)) {
+                    labelGlobal = "\u25CF " + globalUnread + "  " + labelGlobal;
+                }
+
+                recipientNames.add(labelGlobal);
                 continue;
             }
 
@@ -285,6 +299,12 @@ public class ChatActivity extends AppCompatActivity {
 
         int total = 0;
         StringBuilder noms = new StringBuilder();
+
+        // Messages du salon général non lus
+        if (globalUnread > 0 && !GLOBAL_ID.equals(selectedReceiverId)) {
+            total += globalUnread;
+            noms.append("Tout le monde (").append(globalUnread).append(")");
+        }
 
         for (UserProfile p : recipients) {
 
@@ -339,6 +359,49 @@ public class ChatActivity extends AppCompatActivity {
                 });
     }
 
+    // Écoute les messages du salon général pour afficher la bulle
+    private void listenGlobalUnread() {
+
+        globalUnreadListener = db.collection("messages")
+                .whereEqualTo("receiverId", GLOBAL_ID)
+                .addSnapshotListener((value, error) -> {
+
+                    if (error != null || value == null) return;
+
+                    globalTimes.clear();
+
+                    for (DocumentSnapshot doc : value.getDocuments()) {
+
+                        String sender = doc.getString("senderId");
+                        Long t = doc.getLong("timestamp");
+
+                        if (t == null || currentUserId.equals(sender)) continue;
+
+                        globalTimes.add(t);
+                    }
+
+                    recomputeGlobalUnread();
+                    refreshRecipientNames();
+                    updateUnreadInfo();
+                });
+    }
+
+    private void recomputeGlobalUnread() {
+
+        int n = 0;
+
+        if (!GLOBAL_ID.equals(selectedReceiverId)) {
+
+            long vu = UnreadBadgeHelper.lastGlobalSeen(this);
+
+            for (Long t : globalTimes) {
+                if (t > vu) n++;
+            }
+        }
+
+        globalUnread = n;
+    }
+
     private void openConversation(UserProfile recipient) {
 
         if (recipient.uid.equals(selectedReceiverId)) {
@@ -349,6 +412,7 @@ public class ChatActivity extends AppCompatActivity {
         selectedReceiverName = recipient.name;
 
         // La discussion est ouverte : sa bulle disparaît
+        recomputeGlobalUnread();
         refreshRecipientNames();
         updateUnreadInfo();
 
@@ -446,6 +510,18 @@ public class ChatActivity extends AppCompatActivity {
 
         chatAdapter.notifyDataSetChanged();
 
+        // Salon général affiché : ses messages sont considérés comme lus
+        if (GLOBAL_ID.equals(selectedReceiverId)) {
+
+            long dernier = System.currentTimeMillis();
+
+            for (Message m : messageList) {
+                dernier = Math.max(dernier, m.getTimestamp());
+            }
+
+            UnreadBadgeHelper.markGlobalSeen(this, dernier);
+        }
+
         if (!messageList.isEmpty()) {
             rvChatMessages.scrollToPosition(messageList.size() - 1);
         }
@@ -520,6 +596,11 @@ public class ChatActivity extends AppCompatActivity {
         if (unreadListener != null) {
             unreadListener.remove();
             unreadListener = null;
+        }
+
+        if (globalUnreadListener != null) {
+            globalUnreadListener.remove();
+            globalUnreadListener = null;
         }
     }
 

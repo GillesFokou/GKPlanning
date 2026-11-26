@@ -1,4 +1,4 @@
-package fr.esaip.gkplanning.local;
+package fr.esaip.gkplanning.adapter;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -17,6 +17,8 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 
+// Tâches effectuées du bénévole, stockées en local sur le téléphone.
+// 10 au maximum : quand une nouvelle arrive, la plus ancienne est supprimée.
 public class LocalCompletedStore {
 
     public static final int MAX = 10;
