@@ -101,6 +101,9 @@ public class MainActivity extends AppCompatActivity {
 
         // Charger les informations du chef
         loadChefProfileInfo();
+
+        // Rendre le chef visible dans la messagerie des bénévoles
+        PublicProfileHelper.save(this);
         showDateTime();
 
         // Initialiser la liste des missions
@@ -128,7 +131,19 @@ public class MainActivity extends AppCompatActivity {
         missionModel.getAllMissions().observe(this, missions -> {
 
             if (missions != null) {
-                missionAdapter.setMissions(missions);
+
+                List<MissionEntity> enCours = new ArrayList<>();
+
+                for (MissionEntity mission : missions) {
+
+                    // Mission terminée : retirée de la liste du tableau de bord.
+                    // Elle reste en base : le camembert compte toutes les missions faites
+                    if (!"COMPLETED".equalsIgnoreCase(mission.getStatus())) {
+                        enCours.add(mission);
+                    }
+                }
+
+                missionAdapter.setMissions(enCours);
                 updateLineChart(missions);
             }
         });
@@ -668,8 +683,6 @@ public class MainActivity extends AppCompatActivity {
 
                     String missionId = UUID.randomUUID().toString();
 
-                    // Le statut doit être "PENDING" : les règles Firestore
-                    // n'autorisent la participation que sur une mission PENDING
                     MissionEntity newMission = new MissionEntity(
                             missionId,
                             title,
@@ -697,7 +710,6 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
-    // Mettre à jour le graphique des missions
     private void updateLineChart(List<MissionEntity> missions) {
 
         int faites = 0;

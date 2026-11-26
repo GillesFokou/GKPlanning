@@ -33,9 +33,13 @@ import androidx.core.util.Pair;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
+import fr.esaip.gkplanning.adapter.CompletedMissionAdapter;
+import fr.esaip.gkplanning.local.LocalCompletedStore;
 import fr.esaip.gkplanning.adapter.MissionAdapter;
 import fr.esaip.gkplanning.authentification.LoginActivity;
 import fr.esaip.gkplanning.data.ParticipationRepository;
@@ -49,11 +53,14 @@ public class BenevoleActivity extends AppCompatActivity {
     private RecyclerView rvBenevoleTasks, rvBenevoleCompletedTasks;
 
     private MissionModel missionModel;
-    private MissionAdapter upcomingAdapter, completedAdapter;
+    private MissionAdapter upcomingAdapter;
+    private CompletedMissionAdapter completedAdapter;
 
     private ParticipationRepository participationRepository;
 
-    // Écoute des messages non lus (pastille du bouton Messagerie)
+    private List<MissionEntity> lastMissions = new ArrayList<>();
+    private Set<String> mesParticipations = new HashSet<>();
+
     private ListenerRegistration unreadListener;
 
     private MissionEntity missionEnCoursDeScan;
@@ -65,6 +72,13 @@ public class BenevoleActivity extends AppCompatActivity {
                 } else if (missionEnCoursDeScan != null
                         && result.getContents().equals(missionEnCoursDeScan.getId())) {
                     missionModel.updateStatus(missionEnCoursDeScan.getId(), "COMPLETED");
+
+                    LocalCompletedStore.add(
+                            this,
+                            missionEnCoursDeScan.getId(),
+                            missionEnCoursDeScan.getTitle());
+                    refreshLists();
+
                     Toast.makeText(this, "Mission validée avec succès !", Toast.LENGTH_LONG).show();
                 } else {
                     Toast.makeText(this, "Ce QR Code ne correspond pas à cette mission", Toast.LENGTH_LONG).show();
@@ -103,10 +117,8 @@ public class BenevoleActivity extends AppCompatActivity {
 
         loadBenevoleProfileInfo();
 
-        // Rendre le bénévole visible dans la messagerie des autres
         PublicProfileHelper.save(this);
 
-        // Pastille : nombre de messages non lus sur le bouton Messagerie
         unreadListener = UnreadBadgeHelper.listen(findViewById(R.id.tvBadgeMessages));
 
         participationRepository = new ParticipationRepository();
@@ -186,6 +198,16 @@ public class BenevoleActivity extends AppCompatActivity {
 
             @Override
             public void onScanClicked(MissionEntity mission) {
+
+                if (!mesParticipations.contains(mission.getId())) {
+                    Toast.makeText(
+                            BenevoleActivity.this,
+                            "Coche d'abord « Choix » pour participer à cette mission",
+                            Toast.LENGTH_LONG
+                    ).show();
+                    return;
+                }
+
                 missionEnCoursDeScan = mission;
                 startQrScan();
             }
@@ -221,16 +243,17 @@ public class BenevoleActivity extends AppCompatActivity {
 
             @Override
             public void onDeleteMission(MissionEntity mission) {
-                // La suppression globale est réservée au chef.
             }
         });
 
         rvBenevoleTasks.setLayoutManager(new LinearLayoutManager(this));
         rvBenevoleTasks.setAdapter(upcomingAdapter);
 
-        completedAdapter = new MissionAdapter(true);
+        completedAdapter = new CompletedMissionAdapter();
         rvBenevoleCompletedTasks.setLayoutManager(new LinearLayoutManager(this));
         rvBenevoleCompletedTasks.setAdapter(completedAdapter);
+
+        refreshLists();
 
         String userId = FirebaseAuth.getInstance().getCurrentUser().getUid();
 
@@ -242,27 +265,15 @@ public class BenevoleActivity extends AppCompatActivity {
 
             if (missions != null) {
 
-                List<MissionEntity> upcomingList = new ArrayList<>();
-                List<MissionEntity> completedList = new ArrayList<>();
-
-                for (MissionEntity mission : missions) {
-
-                    if ("COMPLETED".equalsIgnoreCase(mission.getStatus())) {
-                        completedList.add(mission);
-                    } else {
-                        upcomingList.add(mission);
-                    }
-                }
-
-                upcomingAdapter.setMissions(upcomingList);
-                completedAdapter.setMissions(completedList);
+                lastMissions = missions;
+                refreshLists();
             }
         });
 
-        // Écouter les participations du bénévole connecté
         participationRepository.ecouterMesParticipations().observe(this, participations -> {
 
             if (participations != null && upcomingAdapter != null) {
+                mesParticipations = new HashSet<>(participations);
                 upcomingAdapter.setParticipations(participations);
             }
         });
@@ -282,6 +293,25 @@ public class BenevoleActivity extends AppCompatActivity {
                 goToLogin();
             });
         }
+    }
+
+    private void refreshLists() {
+
+        Set<String> faites = LocalCompletedStore.ids(this);
+
+        List<MissionEntity> upcomingList = new ArrayList<>();
+
+        for (MissionEntity mission : lastMissions) {
+
+            boolean terminee = "COMPLETED".equalsIgnoreCase(mission.getStatus());
+
+            if (!terminee && !faites.contains(mission.getId())) {
+                upcomingList.add(mission);
+            }
+        }
+
+        upcomingAdapter.setMissions(upcomingList);
+        completedAdapter.setItems(LocalCompletedStore.load(this));
     }
 
     private void startQrScan() {
@@ -318,7 +348,6 @@ public class BenevoleActivity extends AppCompatActivity {
 
     private void showAvailabilityDialog() {
 
-        // Récupérer la date actuelle en UTC
         Calendar calendar = Calendar.getInstance(
                 TimeZone.getTimeZone("UTC")
         );
@@ -347,7 +376,6 @@ public class BenevoleActivity extends AppCompatActivity {
         MaterialDatePicker<Pair<Long, Long>> datePicker =
                 builder.build();
 
-        // Récupérer les deux dates sélectionnées
         datePicker.addOnPositiveButtonClickListener(selection -> {
 
             if (selection.first != null && selection.second != null) {
@@ -401,7 +429,6 @@ public class BenevoleActivity extends AppCompatActivity {
 
         String benevoleName = firstName + " " + lastName;
 
-        // Préparer les données Firestore
         Map<String, Object> availabilityData = new HashMap<>();
 
         availabilityData.put("userId", userId);
@@ -410,12 +437,10 @@ public class BenevoleActivity extends AppCompatActivity {
         availabilityData.put("dateDebut", dateDebut);
         availabilityData.put("dateFin", dateFin);
 
-        // Conserver le champ date pour compatibilité avec l'ancien code
         availabilityData.put("date", dateDebut);
 
         availabilityData.put("timestamp", System.currentTimeMillis());
 
-        // Enregistrer dans Firebase
         FirebaseFirestore.getInstance()
                 .collection("availabilities")
                 .add(availabilityData)
