@@ -355,7 +355,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // Liste du tableau de bord : ni terminées, ni expirées, ni supprimées.
-    // Le camembert compte les missions faites (même retirées de la liste).
+    // Le camembert compte toutes les missions créées (même retirées de la liste).
     private void refreshMissionList() {
 
         long maintenant = System.currentTimeMillis();
@@ -377,9 +377,9 @@ public class MainActivity extends AppCompatActivity {
                 enCours.add(mission);
             }
 
-            if (terminee || !expiree) {
-                pourLeGraphique.add(mission);
-            }
+            // Statistiques : toutes les missions comptent,
+            // qu'elles soient faites, en cours ou expirées
+            pourLeGraphique.add(mission);
         }
 
         missionAdapter.setMissions(enCours);
@@ -749,7 +749,6 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
-    // Mettre à jour le graphique des missions
     private void updateLineChart(List<MissionEntity> missions) {
 
         int faites = 0;
