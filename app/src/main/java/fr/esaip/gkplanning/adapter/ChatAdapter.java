@@ -66,7 +66,6 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.ChatViewHolder
                         : ""
         );
 
-        // Alignement des bulles
         androidx.constraintlayout.widget.ConstraintLayout.LayoutParams params =
                 (androidx.constraintlayout.widget.ConstraintLayout.LayoutParams)
                         holder.messageContainer.getLayoutParams();

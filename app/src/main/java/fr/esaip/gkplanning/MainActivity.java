@@ -62,12 +62,10 @@ public class MainActivity extends AppCompatActivity {
     private ListenerRegistration availabilitiesListener;
     private ListenerRegistration messagesListener;
 
-    // Dernière liste de missions reçue, et missions qui existent sur le serveur
     private List<MissionEntity> lastMissions = new ArrayList<>();
     private Set<String> serverIds = null;
     private ListenerRegistration serverMissionsListener;
 
-    // Rafraîchissement régulier : une mission expirée disparaît d'elle-même
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable ticker = new Runnable() {
         @Override
@@ -81,13 +79,11 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // Vérifier la connexion Firebase
         if (FirebaseAuth.getInstance().getCurrentUser() == null) {
             goToLogin();
             return;
         }
 
-        // Vérifier le rôle de l'utilisateur
         String role = getSharedPreferences("UserPrefs", MODE_PRIVATE)
                 .getString("USER_ROLE", "benevole");
 
@@ -118,19 +114,15 @@ public class MainActivity extends AppCompatActivity {
             return insets;
         });
 
-        // Charger les informations du chef
         loadChefProfileInfo();
 
-        // Rendre le chef visible dans la messagerie des bénévoles
         PublicProfileHelper.save(this);
         showDateTime();
 
-        // Initialiser la liste des missions
         missionAdapter = new MissionTableAdapter(
                 mission -> showQrDialog(mission)
         );
 
-        // Suppression d'une mission (bouton poubelle)
         missionAdapter.setOnDeleteClickListener(
                 mission -> confirmDeleteMission(mission)
         );
@@ -141,7 +133,6 @@ public class MainActivity extends AppCompatActivity {
 
         binding.rvMissions.setAdapter(missionAdapter);
 
-        // Initialiser le ViewModel
         missionModel = new ViewModelProvider(this)
                 .get(MissionModel.class);
 
@@ -155,10 +146,8 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        // Les missions supprimées sur le serveur ne doivent plus s'afficher
         listenServerMissionIds();
 
-        // Vérifier toutes les 30 secondes si une mission est arrivée à expiration
         handler.postDelayed(ticker, 30000);
 
         missionModel.getSyncError().observe(this, message -> {
@@ -172,7 +161,6 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        // Initialiser les disponibilités des bénévoles
         availabilityAdapter = new AvailabilityAdapter();
 
         binding.rvAvailabilities.setLayoutManager(
@@ -183,7 +171,6 @@ public class MainActivity extends AppCompatActivity {
 
         loadVolunteersAvailabilities();
 
-        // Écouter les messages non lus
         listenUnreadMessages();
 
         binding.btnBenevoleChat.setOnClickListener(v -> {
@@ -200,7 +187,6 @@ public class MainActivity extends AppCompatActivity {
                 showAddMissionDialog()
         );
 
-        // Déconnexion
         binding.btnLogout.setOnClickListener(v -> {
 
             FirebaseAuth.getInstance().signOut();
@@ -332,7 +318,6 @@ public class MainActivity extends AppCompatActivity {
                 });
     }
 
-    // Écoute les identifiants des missions qui existent vraiment sur le serveur
     private void listenServerMissionIds() {
 
         serverMissionsListener = FirebaseFirestore.getInstance()
@@ -354,8 +339,6 @@ public class MainActivity extends AppCompatActivity {
                 });
     }
 
-    // Liste du tableau de bord : ni terminées, ni expirées, ni supprimées.
-    // Le camembert compte toutes les missions créées (même retirées de la liste).
     private void refreshMissionList() {
 
         long maintenant = System.currentTimeMillis();
@@ -377,8 +360,6 @@ public class MainActivity extends AppCompatActivity {
                 enCours.add(mission);
             }
 
-            // Statistiques : toutes les missions comptent,
-            // qu'elles soient faites, en cours ou expirées
             pourLeGraphique.add(mission);
         }
 
@@ -386,12 +367,10 @@ public class MainActivity extends AppCompatActivity {
         updateLineChart(pourLeGraphique);
     }
 
-    // Pastille : messages privés non lus + messages du salon général
     private void listenUnreadMessages() {
         messagesListener = UnreadBadgeHelper.listen(binding.tvBadgeMessages);
     }
 
-    // Demander confirmation avant de supprimer une mission
     private void confirmDeleteMission(MissionEntity mission) {
 
         new AlertDialog.Builder(this)
@@ -404,7 +383,6 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
-    // Supprimer la mission dans Firestore (réservé au chef par les règles)
     private void deleteMission(MissionEntity mission) {
 
         String id = mission.getId();
@@ -436,7 +414,6 @@ public class MainActivity extends AppCompatActivity {
                         ).show());
     }
 
-    // Afficher le QR Code de la mission
     private void showQrDialog(MissionEntity mission) {
 
         String contenu = mission.getId();
@@ -486,7 +463,6 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // Créer une nouvelle mission
     private void showAddMissionDialog() {
 
         LinearLayout layout = new LinearLayout(this);
@@ -720,8 +696,6 @@ public class MainActivity extends AppCompatActivity {
 
                     String missionId = UUID.randomUUID().toString();
 
-                    // Le statut doit être "PENDING" : les règles Firestore
-                    // n'autorisent la participation que sur une mission PENDING
                     MissionEntity newMission = new MissionEntity(
                             missionId,
                             title,

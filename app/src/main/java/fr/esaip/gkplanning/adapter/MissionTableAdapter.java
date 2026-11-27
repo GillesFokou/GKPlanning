@@ -6,14 +6,18 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
 import android.view.LayoutInflater;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 import fr.esaip.gkplanning.data.local.MissionEntity;
 import fr.esaip.gkplanning.databinding.ActivityMissionTableBinding;
@@ -62,6 +66,15 @@ public class MissionTableAdapter extends RecyclerView.Adapter<MissionTableAdapte
         b.tvMissionTitle.setText(m.getTitle());
         b.tvMissionDescription.setText(m.getDescription());
 
+        long fin = m.getExpirationAt();
+        if (fin > 0) {
+            b.tvMissionEnd.setText("Fin : " + new SimpleDateFormat(
+                    "dd/MM/yyyy 'à' HH:mm", Locale.FRANCE).format(new Date(fin)));
+            b.tvMissionEnd.setVisibility(View.VISIBLE);
+        } else {
+            b.tvMissionEnd.setVisibility(View.GONE);
+        }
+
         final String lieu = m.getLocation();
         if (lieu == null || lieu.trim().isEmpty()) {
             b.tvMissionLink.setText("—");
@@ -109,7 +122,6 @@ public class MissionTableAdapter extends RecyclerView.Adapter<MissionTableAdapte
         }
     }
 
-    // DOIT être public pour correspondre à la visibilité de l'Adapter
     public static class MissionViewHolder extends RecyclerView.ViewHolder {
         final ActivityMissionTableBinding b;
 

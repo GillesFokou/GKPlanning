@@ -99,7 +99,6 @@ public class MissionAdapter extends RecyclerView.Adapter<MissionAdapter.MissionV
         return missionId != null && missionsChoisies.contains(missionId);
     }
 
-    // Modifier localement l'état d'une participation
     public void setParticipationState(String missionId, boolean participe) {
 
         if (participe) {
@@ -147,7 +146,6 @@ public class MissionAdapter extends RecyclerView.Adapter<MissionAdapter.MissionV
                     ContextCompat.getColor(context, R.color.colorPending));
         }
 
-        // Lieu : toujours visible
         holder.btnMap.setVisibility(View.VISIBLE);
         holder.btnMap.setOnClickListener(v -> {
             String lieu = mission.getLocation();
@@ -162,7 +160,6 @@ public class MissionAdapter extends RecyclerView.Adapter<MissionAdapter.MissionV
             context.startActivity(new Intent(Intent.ACTION_VIEW, uri));
         });
 
-        // Choix
         holder.cbChoix.setOnCheckedChangeListener(null);
         holder.cbChoix.setButtonTintList(CHOIX_VERT);
         holder.cbChoix.setTextColor(CHOIX_VERT);
@@ -184,8 +181,6 @@ public class MissionAdapter extends RecyclerView.Adapter<MissionAdapter.MissionV
 
             holder.cbChoix.setOnCheckedChangeListener((btn, checked) -> {
 
-                // Garder le choix coché (ou le retirer) tout de suite,
-                // même si la liste est redessinée avant la réponse du serveur
                 if (checked) {
                     missionsChoisies.add(mission.getId());
                     choixLocaux.add(mission.getId());
@@ -221,7 +216,6 @@ public class MissionAdapter extends RecyclerView.Adapter<MissionAdapter.MissionV
             });
         }
 
-        // Annuler la participation (uniquement pour les missions à venir)
         if (!chefMode && !modeEffectuees) {
             holder.btnCancelParticipation.setVisibility(View.VISIBLE);
             holder.btnCancelParticipation.setOnClickListener(v -> {

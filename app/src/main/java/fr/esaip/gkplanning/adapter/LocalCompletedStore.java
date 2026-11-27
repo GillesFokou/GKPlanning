@@ -17,8 +17,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 
-// Tâches effectuées du bénévole, stockées en local sur le téléphone.
-// 10 au maximum : quand une nouvelle arrive, la plus ancienne est supprimée.
 public class LocalCompletedStore {
 
     public static final int MAX = 10;
@@ -40,13 +38,11 @@ public class LocalCompletedStore {
                 .getSharedPreferences("CompletedMissions", Context.MODE_PRIVATE);
     }
 
-    // Une liste par compte, au cas où plusieurs personnes utilisent le téléphone
     private static String key() {
         FirebaseUser user = FirebaseAuth.getInstance().getCurrentUser();
         return "list_" + (user != null ? user.getUid() : "anonyme");
     }
 
-    // Liste des missions effectuées, la plus récente en premier
     public static List<Item> load(Context context) {
 
         List<Item> items = new ArrayList<>();
@@ -63,7 +59,6 @@ public class LocalCompletedStore {
                 ));
             }
         } catch (JSONException e) {
-            // liste illisible : on repart d'une liste vide
         }
 
         Collections.sort(items, (a, b) -> Long.compare(b.completedAt, a.completedAt));
@@ -90,7 +85,6 @@ public class LocalCompletedStore {
 
         List<Item> items = load(context);
 
-        // Éviter les doublons
         for (Iterator<Item> it = items.iterator(); it.hasNext(); ) {
             if (it.next().id.equals(id)) {
                 it.remove();
@@ -99,7 +93,6 @@ public class LocalCompletedStore {
 
         items.add(0, new Item(id, title != null ? title : "", System.currentTimeMillis()));
 
-        // 10 maximum : la plus ancienne est supprimée automatiquement
         while (items.size() > MAX) {
             items.remove(items.size() - 1);
         }
